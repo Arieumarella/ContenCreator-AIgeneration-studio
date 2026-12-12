@@ -1,0 +1,13 @@
+{
+  "name": "cliper-system",
+  "private": true,
+  "scripts": {
+    "dev": "concurrently -n BE,FE -c yellow,cyan \"npm run dev:be\" \"npm run dev:fe\"",
+    "dev:be": "cd cliper-backend && npm run dev",
+    "dev:fe": "cd cliper-frontend && npm run dev",
+    "build:fe": "cd cliper-frontend && npm run build"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}

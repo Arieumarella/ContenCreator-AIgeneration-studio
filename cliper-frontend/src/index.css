@@ -1,0 +1,128 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", "Inter", system-ui, -apple-system, sans-serif;
+  --color-slate-850: #172033;
+  --color-indigo-650: #4f46e5;
+}
+
+:root,
+[data-theme="dark"] {
+  --app-bg: #070b14;
+  --app-bg-gradient: radial-gradient(ellipse 80% 45% at 50% -15%, rgba(79, 70, 229, 0.22), transparent 70%);
+  --app-sidebar: #0b1120;
+  --app-topbar: rgba(11, 17, 32, 0.82);
+  --app-card: rgba(15, 23, 42, 0.72);
+  --app-card-solid: #0f172a;
+  --app-border: rgba(30, 41, 59, 0.9);
+  --app-text: #f8fafc;
+  --app-text-muted: #94a3b8;
+  color-scheme: dark;
+}
+
+[data-theme="light"] {
+  --app-bg: #f1f5f9;
+  --app-bg-gradient: radial-gradient(ellipse 80% 40% at 50% -15%, rgba(99, 102, 241, 0.1), transparent 70%);
+  --app-sidebar: #ffffff;
+  --app-topbar: rgba(255, 255, 255, 0.88);
+  --app-card: #ffffff;
+  --app-card-solid: #ffffff;
+  --app-border: #e2e8f0;
+  --app-text: #0f172a;
+  --app-text-muted: #475569;
+  color-scheme: light;
+
+  /* Remap slate scale cleanly for light surfaces */
+  --color-slate-950: #f8fafc;
+  --color-slate-900: #ffffff;
+  --color-slate-850: #eef2f7;
+  --color-slate-800: #e2e8f0;
+  --color-slate-700: #cbd5e1;
+  --color-slate-600: #64748b;
+  --color-slate-500: #475569;
+  --color-slate-400: #334155;
+  --color-slate-300: #1e293b;
+  --color-slate-200: #0f172a;
+  --color-slate-100: #0f172a;
+  --color-slate-50: #020617;
+
+  /* Keep primary buttons vibrant while deepening badge/label text contrast */
+  --color-indigo-650: #4f46e5;
+  --color-indigo-200: #3730a3;
+  --color-indigo-300: #4338ca;
+  --color-indigo-400: #4f46e5;
+
+  --color-emerald-200: #065f46;
+  --color-emerald-300: #047857;
+  --color-emerald-400: #059669;
+
+  --color-amber-200: #92400e;
+  --color-amber-300: #b45309;
+  --color-amber-400: #d97706;
+
+  --color-sky-200: #075985;
+  --color-sky-300: #0369a1;
+  --color-sky-400: #0284c7;
+
+  --color-purple-200: #5b21b6;
+  --color-purple-300: #6d28d9;
+  --color-purple-400: #7c3aed;
+
+  --color-pink-200: #9d174d;
+  --color-pink-300: #be185d;
+  --color-pink-400: #db2777;
+
+  --color-red-200: #991b1b;
+  --color-red-300: #b91c1c;
+  --color-red-400: #dc2626;
+
+  --color-cyan-200: #155e75;
+  --color-cyan-300: #0e7490;
+  --color-cyan-400: #0891b2;
+}
+
+.media-stage {
+  background: #090d16 !important;
+  color: #f8fafc !important;
+  --color-slate-950: #020617;
+  --color-slate-900: #0f172a;
+  --color-slate-800: #1e293b;
+  --color-slate-700: #334155;
+  --color-slate-300: #cbd5e1;
+  --color-slate-200: #e2e8f0;
+}
+
+@layer base {
+  * {
+    box-sizing: border-box;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    font-family: var(--font-sans);
+    background-color: var(--app-bg);
+    background-image: var(--app-bg-gradient);
+    background-attachment: fixed;
+    color: var(--app-text);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    transition: background-color 0.2s ease, color 0.2s ease;
+  }
+
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: color-mix(in oklab, var(--app-text-muted) 35%, transparent);
+    border-radius: 9999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: color-mix(in oklab, var(--app-text-muted) 55%, transparent);
+  }
+}

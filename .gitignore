@@ -1,0 +1,23 @@
+# dependencies
+node_modules/
+
+# build
+dist/
+
+# env & secrets
+.env
+.env.*
+!.env.example
+
+# uploads & generated media
+cliper-backend/uploads/
+
+# local db leftovers
+*.db
+
+# git backups
+.git-backups/
+
+# logs
+*.log
+
