@@ -4,35 +4,82 @@ const api = axios.create({
   baseURL: '/api',
 })
 
-let _openaiKey = localStorage.getItem('openai_api_key') || ''
-let _deepseekKey = localStorage.getItem('deepseek_api_key') || ''
-let _groqKey = localStorage.getItem('groq_api_key') || ''
-let _googleTtsKey = localStorage.getItem('google_tts_api_key') || ''
+// Per-user API keys: localStorage keys are namespaced by the logged-in user id.
+let _userId = ''
+const KEY_NAMES = {
+  openai: 'openai_api_key',
+  deepseek: 'deepseek_api_key',
+  groq: 'groq_api_key',
+  googleTts: 'google_tts_api_key',
+}
+
+function storageKey(name) {
+  return _userId ? `cliper:${_userId}:${name}` : name
+}
+
+function readStored(name) {
+  try {
+    return localStorage.getItem(storageKey(name)) || ''
+  } catch {
+    return ''
+  }
+}
+
+function writeStored(name, value) {
+  try {
+    if (value) localStorage.setItem(storageKey(name), value)
+    else localStorage.removeItem(storageKey(name))
+  } catch {
+    // ignore storage errors
+  }
+}
+
+let _openaiKey = ''
+let _deepseekKey = ''
+let _groqKey = ''
+let _googleTtsKey = ''
+
+export const setApiUser = (userId) => {
+  _userId = userId || ''
+  _openaiKey = readStored(KEY_NAMES.openai)
+  _deepseekKey = readStored(KEY_NAMES.deepseek)
+  _groqKey = readStored(KEY_NAMES.groq)
+  _googleTtsKey = readStored(KEY_NAMES.googleTts)
+  window.dispatchEvent(new Event('cliper-keys-updated'))
+}
+
+export const clearApiUser = () => {
+  _userId = ''
+  _openaiKey = ''
+  _deepseekKey = ''
+  _groqKey = ''
+  _googleTtsKey = ''
+}
 
 export const setOpenaiKey = (key) => {
   _openaiKey = key
-  localStorage.setItem('openai_api_key', key)
+  writeStored(KEY_NAMES.openai, key)
 }
 
 export const getOpenaiKey = () => _openaiKey
 
 export const setDeepseekKey = (key) => {
   _deepseekKey = key
-  localStorage.setItem('deepseek_api_key', key)
+  writeStored(KEY_NAMES.deepseek, key)
 }
 
 export const getDeepseekKey = () => _deepseekKey
 
 export const setGroqKey = (key) => {
   _groqKey = key
-  localStorage.setItem('groq_api_key', key)
+  writeStored(KEY_NAMES.groq, key)
 }
 
 export const getGroqKey = () => _groqKey
 
 export const setGoogleTtsKey = (key) => {
   _googleTtsKey = key
-  localStorage.setItem('google_tts_api_key', key)
+  writeStored(KEY_NAMES.googleTts, key)
 }
 
 export const getGoogleTtsKey = () => _googleTtsKey
@@ -44,6 +91,53 @@ api.interceptors.request.use((config) => {
   if (_googleTtsKey) config.headers['x-google-tts-api-key'] = _googleTtsKey
   return config
 })
+
+api.interceptors.response.use(
+  (res) => res,
+  (error) => {
+    const status = error?.response?.status
+    const url = error?.config?.url || ''
+    if (status === 401 && !url.includes('/session/login') && !url.includes('/session/setup')) {
+      window.dispatchEvent(new Event('cliper-unauthorized'))
+    }
+    return Promise.reject(error)
+  }
+)
+
+// === SESSION / AUTH ===
+export const getSessionBootstrap = () =>
+  api.get('/session/bootstrap')
+
+export const setupAdmin = (email, password, name) =>
+  api.post('/session/setup', { email, password, name })
+
+export const login = (email, password) =>
+  api.post('/session/login', { email, password })
+
+export const logout = () =>
+  api.post('/session/logout')
+
+export const getCurrentUser = () =>
+  api.get('/session/me')
+
+export const changePassword = (currentPassword, newPassword) =>
+  api.post('/session/password', { currentPassword, newPassword })
+
+// === ADMIN USER MANAGEMENT ===
+export const getUsers = () =>
+  api.get('/users')
+
+export const createUser = (payload) =>
+  api.post('/users', payload)
+
+export const updateUser = (userId, payload) =>
+  api.patch(`/users/${userId}`, payload)
+
+export const resetUserPassword = (userId, newPassword) =>
+  api.post(`/users/${userId}/password`, { newPassword })
+
+export const deleteUser = (userId) =>
+  api.delete(`/users/${userId}`)
 
 export const testOpenaiKey = () =>
   api.post('/test-key/openai')

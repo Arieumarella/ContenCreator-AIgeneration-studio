@@ -305,12 +305,12 @@ export async function autoTranscribeVoiceSample(audioPath, { groqKey = '', opena
 // PROVIDER CREDENTIALS MANAGEMENT (1-KEY FAL.AI INHERITANCE + OPTIONAL SLOTS)
 // =========================================================================
 
-export async function getVoiceProvidersWithStatus() {
+export async function getVoiceProvidersWithStatus(userId) {
   const db = getDb()
-  const [voiceRows] = await db.execute(`SELECT * FROM voice_provider_configs`)
+  const [voiceRows] = await db.execute(`SELECT * FROM voice_provider_configs WHERE user_id = ?`, [userId])
   const voiceMap = new Map(voiceRows.map((r) => [r.provider, r]))
 
-  const falEngineCfg = await getDecryptedEngineConfig('fal')
+  const falEngineCfg = await getDecryptedEngineConfig('fal', userId)
 
   return VOICE_PROVIDER_CATALOG.map((meta) => {
     if (meta.sharesVideoEngineKey) {
@@ -353,12 +353,12 @@ export async function getVoiceProvidersWithStatus() {
   })
 }
 
-export async function resolveVoiceProviderCreds(provider) {
+export async function resolveVoiceProviderCreds(provider, userId) {
   const meta = findVoiceProviderMeta(provider)
   if (!meta) return null
 
   if (meta.sharesVideoEngineKey) {
-    const falCfg = await getDecryptedEngineConfig('fal')
+    const falCfg = await getDecryptedEngineConfig('fal', userId)
     return {
       provider: 'fal',
       meta,
@@ -370,7 +370,7 @@ export async function resolveVoiceProviderCreds(provider) {
   }
 
   const db = getDb()
-  const [rows] = await db.execute(`SELECT * FROM voice_provider_configs WHERE provider = ?`, [provider])
+  const [rows] = await db.execute(`SELECT * FROM voice_provider_configs WHERE provider = ? AND user_id = ?`, [provider, userId])
   const row = rows[0] || null
   let apiKey = null
   if (row?.encrypted_api_key) {
@@ -391,7 +391,7 @@ export async function resolveVoiceProviderCreds(provider) {
   }
 }
 
-export async function saveVoiceProviderConfig(provider, { apiKey, baseUrl, defaultModel, isEnabled } = {}) {
+export async function saveVoiceProviderConfig(provider, { apiKey, baseUrl, defaultModel, isEnabled } = {}, userId) {
   const meta = findVoiceProviderMeta(provider)
   if (!meta) throw new Error(`Provider suara "${provider}" tidak ditemukan`)
 
@@ -399,13 +399,13 @@ export async function saveVoiceProviderConfig(provider, { apiKey, baseUrl, defau
     await saveEngineConfig('fal', {
       ...(typeof apiKey === 'string' && apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
       ...(isEnabled !== undefined ? { isEnabled } : {}),
-    })
-    const list = await getVoiceProvidersWithStatus()
+    }, userId)
+    const list = await getVoiceProvidersWithStatus(userId)
     return list.find((p) => p.provider === provider)
   }
 
   const db = getDb()
-  const [rows] = await db.execute(`SELECT * FROM voice_provider_configs WHERE provider = ?`, [provider])
+  const [rows] = await db.execute(`SELECT * FROM voice_provider_configs WHERE provider = ? AND user_id = ?`, [provider, userId])
   const existing = rows[0] || null
 
   let encryptedKey = existing?.encrypted_api_key || null
@@ -423,8 +423,8 @@ export async function saveVoiceProviderConfig(provider, { apiKey, baseUrl, defau
 
   await db.execute(
     `INSERT INTO voice_provider_configs
-      (provider, display_name, encrypted_api_key, base_url, default_model, is_enabled)
-     VALUES (?, ?, ?, ?, ?, ?)
+      (user_id, provider, display_name, encrypted_api_key, base_url, default_model, is_enabled)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
      ON DUPLICATE KEY UPDATE
        display_name = VALUES(display_name),
        encrypted_api_key = VALUES(encrypted_api_key),
@@ -432,33 +432,33 @@ export async function saveVoiceProviderConfig(provider, { apiKey, baseUrl, defau
        default_model = VALUES(default_model),
        is_enabled = VALUES(is_enabled),
        updated_at = NOW()`,
-    [provider, meta.name, encryptedKey, finalBaseUrl, finalModel, finalEnabled]
+    [userId, provider, meta.name, encryptedKey, finalBaseUrl, finalModel, finalEnabled]
   )
 
-  const list = await getVoiceProvidersWithStatus()
+  const list = await getVoiceProvidersWithStatus(userId)
   return list.find((p) => p.provider === provider)
 }
 
-export async function clearVoiceProviderKey(provider) {
+export async function clearVoiceProviderKey(provider, userId) {
   const meta = findVoiceProviderMeta(provider)
   if (!meta) throw new Error(`Provider suara "${provider}" tidak ditemukan`)
 
   if (meta.sharesVideoEngineKey) {
-    await clearEngineApiKey('fal')
+    await clearEngineApiKey('fal', userId)
   } else {
     const db = getDb()
     await db.execute(
-      `UPDATE voice_provider_configs SET encrypted_api_key = NULL, updated_at = NOW() WHERE provider = ?`,
-      [provider]
+      `UPDATE voice_provider_configs SET encrypted_api_key = NULL, updated_at = NOW() WHERE provider = ? AND user_id = ?`,
+      [provider, userId]
     )
   }
 
-  const list = await getVoiceProvidersWithStatus()
+  const list = await getVoiceProvidersWithStatus(userId)
   return list.find((p) => p.provider === provider)
 }
 
-export async function testVoiceProvider(provider, override = {}) {
-  const stored = await resolveVoiceProviderCreds(provider)
+export async function testVoiceProvider(provider, override = {}, userId) {
+  const stored = await resolveVoiceProviderCreds(provider, userId)
   if (!stored) return { valid: false, message: `Provider "${provider}" tidak ditemukan` }
 
   const apiKey = (typeof override.apiKey === 'string' && override.apiKey.trim())
@@ -537,12 +537,14 @@ export async function testVoiceProvider(provider, override = {}) {
 // VOICE PROFILE VALIDATION & MULTI-PROVIDER SPEECH CLONING SYNTHESIS
 // =========================================================================
 
-export async function validateVoiceProfileReady(voiceProfileId) {
+export async function validateVoiceProfileReady(voiceProfileId, userId = null) {
   if (!voiceProfileId) {
     return { ok: false, error: 'Pilih Profil Suara Kloningan terlebih dahulu sebelum menjalankan render' }
   }
   const db = getDb()
-  const [rows] = await db.execute(`SELECT * FROM voice_profiles WHERE id = ?`, [voiceProfileId])
+  const [rows] = userId
+    ? await db.execute(`SELECT * FROM voice_profiles WHERE id = ? AND user_id = ?`, [voiceProfileId, userId])
+    : await db.execute(`SELECT * FROM voice_profiles WHERE id = ?`, [voiceProfileId])
   if (rows.length === 0) {
     return { ok: false, error: 'Profil Suara Kloningan tidak ditemukan di database' }
   }
@@ -551,7 +553,7 @@ export async function validateVoiceProfileReady(voiceProfileId) {
     return { ok: false, error: `Berkas sampel audio untuk profil suara "${profile.name}" tidak ditemukan di server` }
   }
 
-  const creds = await resolveVoiceProviderCreds(profile.provider)
+  const creds = await resolveVoiceProviderCreds(profile.provider, profile.user_id)
   if (!creds) {
     return { ok: false, error: `Provider suara "${profile.provider}" tidak dikenal` }
   }

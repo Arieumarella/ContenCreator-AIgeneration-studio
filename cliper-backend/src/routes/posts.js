@@ -14,6 +14,16 @@ import {
 
 const router = Router()
 
+router.param('postId', async (req, res, next, postId) => {
+  try {
+    const [rows] = await getDb().execute(`SELECT id FROM content_posts WHERE id = ? AND user_id = ?`, [postId, req.user.id])
+    if (rows.length === 0) return res.status(404).json({ error: 'Post/Carousel tidak ditemukan' })
+    next()
+  } catch (err) {
+    res.status(500).json({ error: 'Gagal memeriksa post: ' + err.message })
+  }
+})
+
 const VALID_FORMATS = ['single_image', 'carousel']
 const VALID_ASPECTS = ['4:5', '1:1', '16:9']
 const VALID_THEMES = Object.keys(POST_THEMES)
@@ -90,10 +100,11 @@ router.get('/', async (req, res) => {
       SELECT p.*, b.name AS brand_name
       FROM content_posts p
       LEFT JOIN brands b ON b.id = p.brand_id
+      WHERE p.user_id = ?
     `
-    const params = []
+    const params = [req.user.id]
     if (brandId && brandId !== 'all') {
-      sql += ` WHERE p.brand_id = ?`
+      sql += ` AND p.brand_id = ?`
       params.push(brandId)
     }
     sql += ` ORDER BY p.created_at DESC`
@@ -109,8 +120,8 @@ router.get('/:postId', async (req, res) => {
   try {
     const db = getDb()
     const [rows] = await db.execute(
-      `SELECT p.*, b.name AS brand_name FROM content_posts p LEFT JOIN brands b ON b.id = p.brand_id WHERE p.id = ?`,
-      [req.params.postId]
+      `SELECT p.*, b.name AS brand_name FROM content_posts p LEFT JOIN brands b ON b.id = p.brand_id WHERE p.id = ? AND p.user_id = ?`,
+      [req.params.postId, req.user.id]
     )
     if (rows.length === 0) {
       return res.status(404).json({ error: 'Post/Carousel tidak ditemukan' })
@@ -119,7 +130,7 @@ router.get('/:postId', async (req, res) => {
     const row = rows[0]
     let brand = null
     if (row.brand_id) {
-      const [bRows] = await db.execute(`SELECT * FROM brands WHERE id = ?`, [row.brand_id])
+      const [bRows] = await db.execute(`SELECT * FROM brands WHERE id = ? AND user_id = ?`, [row.brand_id, req.user.id])
       if (bRows.length > 0) {
         brand = {
           id: bRows[0].id,
@@ -152,16 +163,16 @@ router.get('/:postId', async (req, res) => {
     }
 
     const attachedIdsFromPost = parseJsonSafe(row.attached_asset_ids_json, [])
-    const attachedAssets = await loadAssetsByIds(attachedIdsFromPost)
+    const attachedAssets = await loadAssetsByIds(attachedIdsFromPost, row.user_id)
     let wsRows = []
     if (row.brand_id) {
       const [rowsWs] = await db.execute(
         `SELECT a.*, b.name AS brand_name
          FROM assets a
          LEFT JOIN brands b ON b.id = a.brand_id
-         WHERE a.brand_id = ? AND a.type IN ('image','pdf')
+         WHERE a.brand_id = ? AND a.user_id = ? AND a.type IN ('image','pdf')
          ORDER BY a.created_at DESC`,
-        [row.brand_id]
+        [row.brand_id, req.user.id]
       )
       wsRows = rowsWs
     }
@@ -192,7 +203,7 @@ router.post('/generate', async (req, res) => {
     let rawAssetIds = Array.isArray(req.body.attachedAssetIds) ? req.body.attachedAssetIds : null
 
     if (sourceJobId) {
-      const [jRows] = await db.execute(`SELECT * FROM jobs WHERE id = ?`, [sourceJobId])
+      const [jRows] = await db.execute(`SELECT * FROM jobs WHERE id = ? AND user_id = ?`, [sourceJobId, req.user.id])
       if (jRows.length > 0) {
         const sj = jRows[0]
         if (!brandId) brandId = sj.brand_id || null
@@ -223,7 +234,7 @@ router.post('/generate', async (req, res) => {
     const attachedAssetIds = Array.from(
       new Set([...(rawAssetIds || []), ...manualWsIds].map((x) => String(x || '').trim()).filter(Boolean))
     )
-    const attachedAssets = await loadAssetsByIds(attachedAssetIds)
+    const attachedAssets = await loadAssetsByIds(attachedAssetIds, req.user.id)
 
     if (!prompt) {
       return res.status(400).json({ error: 'Topik / Brief post wajib diisi' })
@@ -240,13 +251,16 @@ router.post('/generate', async (req, res) => {
 
     let brand = null
     if (brandId) {
-      const [bRows] = await db.execute(`SELECT * FROM brands WHERE id = ?`, [brandId])
+      const [bRows] = await db.execute(`SELECT * FROM brands WHERE id = ? AND user_id = ?`, [brandId, req.user.id])
       if (bRows.length > 0) brand = bRows[0]
     }
 
     let product = null
     if (productId) {
-      const [pRows] = await db.execute(`SELECT * FROM brand_products WHERE id = ?`, [productId])
+      const [pRows] = await db.execute(
+        `SELECT p.* FROM brand_products p JOIN brands b ON b.id = p.brand_id WHERE p.id = ? AND b.user_id = ?`,
+        [productId, req.user.id]
+      )
       if (pRows.length > 0) {
         const assets = parseJsonSafe(pRows[0].assets_json, [])
         product = { ...pRows[0], assets: Array.isArray(assets) ? assets : [] }
@@ -269,10 +283,11 @@ router.post('/generate', async (req, res) => {
     const postId = uuidv4()
     await db.execute(
       `INSERT INTO content_posts
-        (id, brand_id, product_id, source_job_id, attached_asset_ids_json, title, prompt, format, aspect_ratio, design_theme, slide_count, slides_json, captions_json, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft')`,
+        (id, user_id, brand_id, product_id, source_job_id, attached_asset_ids_json, title, prompt, format, aspect_ratio, design_theme, slide_count, slides_json, captions_json, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft')`,
       [
         postId,
+        req.user.id,
         brandId,
         productId,
         sourceJobId,
@@ -293,8 +308,8 @@ router.post('/generate', async (req, res) => {
     }
 
     const [rows] = await db.execute(
-      `SELECT p.*, b.name AS brand_name FROM content_posts p LEFT JOIN brands b ON b.id = p.brand_id WHERE p.id = ?`,
-      [postId]
+      `SELECT p.*, b.name AS brand_name FROM content_posts p LEFT JOIN brands b ON b.id = p.brand_id WHERE p.id = ? AND p.user_id = ?`,
+      [postId, req.user.id]
     )
 
     res.status(201).json({ post: formatPost(rows[0]) })
@@ -356,8 +371,8 @@ router.put('/:postId', async (req, res) => {
     )
 
     const [updatedRows] = await db.execute(
-      `SELECT p.*, b.name AS brand_name FROM content_posts p LEFT JOIN brands b ON b.id = p.brand_id WHERE p.id = ?`,
-      [postId]
+      `SELECT p.*, b.name AS brand_name FROM content_posts p LEFT JOIN brands b ON b.id = p.brand_id WHERE p.id = ? AND p.user_id = ?`,
+      [postId, req.user.id]
     )
     res.json({ post: formatPost(updatedRows[0]) })
   } catch (err) {
@@ -371,8 +386,8 @@ router.post('/:postId/render', async (req, res) => {
     await renderContentPost(req.params.postId, keys)
     const db = getDb()
     const [rows] = await db.execute(
-      `SELECT p.*, b.name AS brand_name FROM content_posts p LEFT JOIN brands b ON b.id = p.brand_id WHERE p.id = ?`,
-      [req.params.postId]
+      `SELECT p.*, b.name AS brand_name FROM content_posts p LEFT JOIN brands b ON b.id = p.brand_id WHERE p.id = ? AND p.user_id = ?`,
+      [req.params.postId, req.user.id]
     )
     res.json({ success: true, post: formatPost(rows[0]) })
   } catch (err) {

@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useSearchParams, Link } from 'react-router-dom'
 import AccountIntegration from './AccountIntegration'
+import { useAuth } from '../context/AuthContext'
 import {
   getOpenaiKey, setOpenaiKey, testOpenaiKey,
   getDeepseekKey, setDeepseekKey, testDeepseekKey,
@@ -9,9 +10,11 @@ import {
   getCookiesInfo, uploadCookies,
   getVideoEngines,
   getPublisherIntegrations,
+  getUsers, createUser, updateUser, resetUserPassword, deleteUser,
+  changePassword,
 } from '../services/api'
 
-const VALID_TABS = ['keys', 'oauth', 'engines', 'publishers']
+const VALID_TABS = ['keys', 'oauth', 'engines', 'publishers', 'account', 'users']
 
 function ApiKeyCard({
   title,
@@ -124,6 +127,7 @@ function ApiKeyCard({
 
 export default function SettingsCenter() {
   const [searchParams, setSearchParams] = useSearchParams()
+  const { user } = useAuth()
   const rawTab = searchParams.get('tab') || 'keys'
   const activeTab = VALID_TABS.includes(rawTab) ? rawTab : 'keys'
 
@@ -270,6 +274,8 @@ export default function SettingsCenter() {
             { key: 'oauth', label: 'Akun OAuth' },
             { key: 'engines', label: 'Mesin AI Video' },
             { key: 'publishers', label: 'Kanal Publish' },
+            { key: 'account', label: 'Akun Saya' },
+            ...(user?.role === 'admin' ? [{ key: 'users', label: 'Pengguna' }] : []),
           ].map((tab) => (
             <button
               key={tab.key}
@@ -508,6 +514,220 @@ export default function SettingsCenter() {
           </div>
         </div>
       )}
+
+      {/* TAB 5: AKUN SAYA */}
+      {activeTab === 'account' && <AccountPanel user={user} />}
+
+      {/* TAB 6: MANAJEMEN PENGGUNA (ADMIN) */}
+      {activeTab === 'users' && user?.role === 'admin' && <UsersPanel currentUserId={user?.id} />}
+    </div>
+  )
+}
+
+function AccountPanel({ user }) {
+  const [current, setCurrent] = useState('')
+  const [next, setNext] = useState('')
+  const [confirm, setConfirm] = useState('')
+  const [msg, setMsg] = useState(null)
+  const [busy, setBusy] = useState(false)
+
+  const submit = async (e) => {
+    e.preventDefault()
+    setMsg(null)
+    if (next !== confirm) return setMsg({ type: 'error', text: 'Konfirmasi password tidak cocok' })
+    if (next.length < 8) return setMsg({ type: 'error', text: 'Password baru minimal 8 karakter' })
+    setBusy(true)
+    try {
+      await changePassword(current, next)
+      setMsg({ type: 'success', text: 'Password berhasil diganti. Sesi lain telah dikeluarkan.' })
+      setCurrent(''); setNext(''); setConfirm('')
+    } catch (err) {
+      setMsg({ type: 'error', text: err?.response?.data?.error || 'Gagal mengganti password' })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="rounded-2xl bg-slate-900/65 border border-slate-800 p-6 space-y-5 max-w-xl">
+      <div>
+        <h3 className="text-sm font-extrabold text-slate-100">Akun Saya</h3>
+        <p className="text-xs text-slate-400 mt-1">{user?.name} · {user?.email} · <span className="text-indigo-400 font-bold uppercase">{user?.role}</span></p>
+      </div>
+
+      <form onSubmit={submit} className="space-y-3">
+        <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider">Ganti Password</h4>
+        <input type="password" required value={current} onChange={(e) => setCurrent(e.target.value)} placeholder="Password saat ini" className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-indigo-500" />
+        <input type="password" required value={next} onChange={(e) => setNext(e.target.value)} placeholder="Password baru (min. 8 karakter)" className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-indigo-500" />
+        <input type="password" required value={confirm} onChange={(e) => setConfirm(e.target.value)} placeholder="Ulangi password baru" className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-indigo-500" />
+        {msg && (
+          <div className={`px-3 py-2 rounded-xl text-xs border ${msg.type === 'success' ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' : 'bg-red-500/10 border-red-500/30 text-red-300'}`}>
+            {msg.text}
+          </div>
+        )}
+        <button type="submit" disabled={busy} className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-bold cursor-pointer">
+          {busy ? 'Menyimpan...' : 'Simpan Password'}
+        </button>
+      </form>
+    </div>
+  )
+}
+
+function UsersPanel({ currentUserId }) {
+  const [users, setUsers] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [msg, setMsg] = useState(null)
+  const [form, setForm] = useState({ name: '', email: '', password: '', role: 'user' })
+  const [busy, setBusy] = useState(false)
+
+  const load = async () => {
+    setLoading(true)
+    try {
+      const res = await getUsers()
+      setUsers(res.data?.users || [])
+    } catch (err) {
+      setMsg({ type: 'error', text: err?.response?.data?.error || 'Gagal memuat daftar pengguna' })
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    let active = true
+    getUsers()
+      .then((res) => {
+        if (active) setUsers(res.data?.users || [])
+      })
+      .catch((err) => {
+        if (active) setMsg({ type: 'error', text: err?.response?.data?.error || 'Gagal memuat daftar pengguna' })
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => { active = false }
+  }, [])
+
+  const handleCreate = async (e) => {
+    e.preventDefault()
+    setMsg(null)
+    setBusy(true)
+    try {
+      await createUser({ name: form.name.trim(), email: form.email.trim(), password: form.password, role: form.role })
+      setForm({ name: '', email: '', password: '', role: 'user' })
+      setMsg({ type: 'success', text: 'Pengguna baru berhasil dibuat' })
+      await load()
+    } catch (err) {
+      setMsg({ type: 'error', text: err?.response?.data?.error || 'Gagal membuat pengguna' })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const toggleStatus = async (u) => {
+    try {
+      await updateUser(u.id, { status: u.status === 'active' ? 'disabled' : 'active' })
+      await load()
+    } catch (err) {
+      setMsg({ type: 'error', text: err?.response?.data?.error || 'Gagal mengubah status' })
+    }
+  }
+
+  const toggleRole = async (u) => {
+    try {
+      await updateUser(u.id, { role: u.role === 'admin' ? 'user' : 'admin' })
+      await load()
+    } catch (err) {
+      setMsg({ type: 'error', text: err?.response?.data?.error || 'Gagal mengubah role' })
+    }
+  }
+
+  const resetPassword = async (u) => {
+    const pw = window.prompt(`Password baru untuk ${u.email} (min. 8 karakter):`)
+    if (!pw) return
+    try {
+      await resetUserPassword(u.id, pw)
+      setMsg({ type: 'success', text: `Password ${u.email} berhasil direset` })
+    } catch (err) {
+      setMsg({ type: 'error', text: err?.response?.data?.error || 'Gagal mereset password' })
+    }
+  }
+
+  const removeUser = async (u) => {
+    if (!window.confirm(`Hapus akun ${u.email}? Tindakan ini permanen.`)) return
+    try {
+      await deleteUser(u.id)
+      setMsg({ type: 'success', text: `Akun ${u.email} dihapus` })
+      await load()
+    } catch (err) {
+      setMsg({ type: 'error', text: err?.response?.data?.error || 'Gagal menghapus pengguna' })
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="rounded-2xl bg-slate-900/65 border border-slate-800 p-6 space-y-4">
+        <div>
+          <h3 className="text-sm font-extrabold text-slate-100">Kelola Pengguna</h3>
+          <p className="text-xs text-slate-400 mt-1">Tidak ada pendaftaran publik. Buat akun di sini; setiap pengguna memiliki data terpisah.</p>
+        </div>
+
+        {msg && (
+          <div className={`px-3 py-2 rounded-xl text-xs border ${msg.type === 'success' ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' : 'bg-red-500/10 border-red-500/30 text-red-300'}`}>
+            {msg.text}
+          </div>
+        )}
+
+        <form onSubmit={handleCreate} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 items-end">
+          <input type="text" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Nama" className="w-full px-3 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-indigo-500" />
+          <input type="email" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="Email" className="w-full px-3 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-indigo-500" />
+          <input type="password" required value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} placeholder="Password (min. 8)" className="w-full px-3 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-indigo-500" />
+          <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} className="w-full px-3 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-200 focus:outline-none focus:border-indigo-500">
+            <option value="user">User</option>
+            <option value="admin">Admin</option>
+          </select>
+          <button type="submit" disabled={busy} className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-bold cursor-pointer">
+            {busy ? 'Menyimpan...' : '+ Buat Pengguna'}
+          </button>
+        </form>
+      </div>
+
+      <div className="rounded-2xl bg-slate-900/65 border border-slate-800 overflow-hidden">
+        {loading ? (
+          <div className="py-8 text-center text-xs text-slate-500">Memuat pengguna...</div>
+        ) : (
+          <div className="divide-y divide-slate-800">
+            {users.map((u) => (
+              <div key={u.id} className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-extrabold text-slate-100 truncate">{u.name}</span>
+                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${u.role === 'admin' ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30' : 'bg-slate-800 text-slate-400 border-slate-700'}`}>{u.role}</span>
+                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${u.status === 'active' ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : 'bg-red-500/15 text-red-300 border-red-500/30'}`}>{u.status}</span>
+                    {u.id === currentUserId && <span className="text-[10px] text-slate-500 font-bold">(Anda)</span>}
+                  </div>
+                  <div className="text-[11px] text-slate-400 truncate mt-0.5">{u.email}</div>
+                  <div className="text-[10px] text-slate-500 mt-0.5">{u.brandCount} workspace · {u.jobCount} job</div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button type="button" onClick={() => toggleRole(u)} className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[10px] font-bold text-slate-200 cursor-pointer">
+                    {u.role === 'admin' ? 'Jadikan User' : 'Jadikan Admin'}
+                  </button>
+                  <button type="button" onClick={() => resetPassword(u)} className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[10px] font-bold text-slate-200 cursor-pointer">
+                    Reset Password
+                  </button>
+                  <button type="button" onClick={() => toggleStatus(u)} className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[10px] font-bold text-slate-200 cursor-pointer">
+                    {u.status === 'active' ? 'Nonaktifkan' : 'Aktifkan'}
+                  </button>
+                  <button type="button" onClick={() => removeUser(u)} className="px-2.5 py-1.5 rounded-lg text-[10px] font-bold text-red-400 hover:bg-red-500/10 cursor-pointer">
+                    Hapus
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   )
 }

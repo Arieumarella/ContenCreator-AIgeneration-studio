@@ -86,8 +86,8 @@ router.get('/', async (req, res) => {
   try {
     const { category, aspectRatio, engine } = req.query
     const db = getDb()
-    const conditions = []
-    const params = []
+    const conditions = ['(is_system = 1 OR user_id = ?)']
+    const params = [req.user.id]
 
     if (category && VALID_CATEGORIES.includes(category)) {
       conditions.push('category = ?')
@@ -122,7 +122,7 @@ router.get('/', async (req, res) => {
 router.get('/:styleId', async (req, res) => {
   try {
     const db = getDb()
-    const [rows] = await db.execute(`SELECT * FROM video_styles WHERE id = ?`, [req.params.styleId])
+    const [rows] = await db.execute(`SELECT * FROM video_styles WHERE id = ? AND (is_system = 1 OR user_id = ?)`, [req.params.styleId, req.user.id])
     if (rows.length === 0) {
       return res.status(404).json({ error: 'Style tidak ditemukan' })
     }
@@ -164,10 +164,11 @@ router.post('/', maybeUploadPreview, async (req, res) => {
     const db = getDb()
     await db.execute(
       `INSERT INTO video_styles
-        (id, name, category, description, aspect_ratio, duration_preset, render_mode, default_engine, default_model, supported_engines_json, script_prompt_template, visual_prompt_style, engine_config_json, preview_video_path, is_system)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+        (id, user_id, name, category, description, aspect_ratio, duration_preset, render_mode, default_engine, default_model, supported_engines_json, script_prompt_template, visual_prompt_style, engine_config_json, preview_video_path, is_system)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
       [
         id,
+        req.user.id,
         name,
         category,
         description,
@@ -208,7 +209,7 @@ router.put('/:styleId', maybeUploadPreview, async (req, res) => {
   try {
     const { styleId } = req.params
     const db = getDb()
-    const [existingRows] = await db.execute(`SELECT * FROM video_styles WHERE id = ?`, [styleId])
+    const [existingRows] = await db.execute(`SELECT * FROM video_styles WHERE id = ? AND is_system = 0 AND user_id = ?`, [styleId, req.user.id])
     if (existingRows.length === 0) {
       if (req.file) safeUnlink(req.file.path)
       return res.status(404).json({ error: 'Style tidak ditemukan' })
@@ -261,7 +262,7 @@ router.put('/:styleId', maybeUploadPreview, async (req, res) => {
        SET name = ?, category = ?, description = ?, aspect_ratio = ?, duration_preset = ?, render_mode = ?,
            default_engine = ?, default_model = ?, supported_engines_json = ?, script_prompt_template = ?,
            visual_prompt_style = ?, engine_config_json = ?, preview_video_path = ?, updated_at = NOW()
-       WHERE id = ?`,
+       WHERE id = ? AND user_id = ?`,
       [
         name,
         category,
@@ -277,6 +278,7 @@ router.put('/:styleId', maybeUploadPreview, async (req, res) => {
         JSON.stringify(engineConfig),
         previewVideoPath,
         styleId,
+        req.user.id,
       ]
     )
 
@@ -292,7 +294,7 @@ router.delete('/:styleId', async (req, res) => {
   try {
     const { styleId } = req.params
     const db = getDb()
-    const [rows] = await db.execute(`SELECT * FROM video_styles WHERE id = ?`, [styleId])
+    const [rows] = await db.execute(`SELECT * FROM video_styles WHERE id = ? AND is_system = 0 AND user_id = ?`, [styleId, req.user.id])
     if (rows.length === 0) {
       return res.status(404).json({ error: 'Style tidak ditemukan' })
     }
@@ -314,7 +316,7 @@ router.post('/:styleId/regenerate-preview', async (req, res) => {
   try {
     const { styleId } = req.params
     const db = getDb()
-    const [rows] = await db.execute(`SELECT * FROM video_styles WHERE id = ?`, [styleId])
+    const [rows] = await db.execute(`SELECT * FROM video_styles WHERE id = ? AND is_system = 0 AND user_id = ?`, [styleId, req.user.id])
     if (rows.length === 0) {
       return res.status(404).json({ error: 'Style tidak ditemukan' })
     }
@@ -330,7 +332,7 @@ router.post('/:styleId/regenerate-preview', async (req, res) => {
 router.get('/:styleId/preview', async (req, res) => {
   try {
     const db = getDb()
-    const [rows] = await db.execute(`SELECT preview_video_path FROM video_styles WHERE id = ?`, [req.params.styleId])
+    const [rows] = await db.execute(`SELECT preview_video_path FROM video_styles WHERE id = ? AND (is_system = 1 OR user_id = ?)`, [req.params.styleId, req.user.id])
     if (rows.length === 0 || !rows[0].preview_video_path) {
       return res.status(404).json({ error: 'Preview video tidak ditemukan' })
     }
@@ -347,7 +349,7 @@ router.get('/:styleId/preview', async (req, res) => {
 router.get('/:styleId/thumbnail', async (req, res) => {
   try {
     const db = getDb()
-    const [rows] = await db.execute(`SELECT preview_thumbnail_path FROM video_styles WHERE id = ?`, [req.params.styleId])
+    const [rows] = await db.execute(`SELECT preview_thumbnail_path FROM video_styles WHERE id = ? AND (is_system = 1 OR user_id = ?)`, [req.params.styleId, req.user.id])
     if (rows.length === 0 || !rows[0].preview_thumbnail_path) {
       return res.status(404).json({ error: 'Thumbnail preview tidak ditemukan' })
     }

@@ -9,6 +9,18 @@ import { cleanupAssetFiles } from '../services/asset_processor.js'
 import { cleanupVoiceSampleFile } from '../services/voice_cloning.js'
 
 const router = Router()
+
+// Every /:brandId route is scoped to the authenticated user's workspaces.
+router.param('brandId', async (req, res, next, brandId) => {
+  try {
+    const [rows] = await getDb().execute(`SELECT * FROM brands WHERE id = ? AND user_id = ?`, [brandId, req.user.id])
+    if (rows.length === 0) return res.status(404).json({ error: 'Workspace / Brand tidak ditemukan' })
+    req.brandRow = rows[0]
+    next()
+  } catch (err) {
+    res.status(500).json({ error: 'Gagal memeriksa workspace: ' + err.message })
+  }
+})
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const BRANDS_UPLOAD_ROOT = resolve(__dirname, '..', '..', 'uploads', 'brands')
 
@@ -149,7 +161,7 @@ function parseNullableDecimal(val) {
 //  BRANDS / WORKSPACES CRUD
 // ============================================================
 
-router.get('/', async (_req, res) => {
+router.get('/', async (req, res) => {
   try {
     const db = getDb()
     const [rows] = await db.execute(`
@@ -162,8 +174,9 @@ router.get('/', async (_req, res) => {
         (SELECT COUNT(*) FROM voice_profiles vp WHERE vp.brand_id = b.id) AS voice_count,
         (SELECT COUNT(*) FROM jobs j WHERE j.brand_id = b.id) AS job_count
       FROM brands b
+      WHERE b.user_id = ?
       ORDER BY b.created_at DESC
-    `)
+    `, [req.user.id])
     res.json({ brands: rows.map(formatBrand) })
   } catch (err) {
     res.status(500).json({ error: 'Gagal mengambil daftar workspace: ' + err.message })
@@ -184,8 +197,8 @@ router.get('/:brandId', async (req, res) => {
         (SELECT COUNT(*) FROM voice_profiles vp WHERE vp.brand_id = b.id) AS voice_count,
         (SELECT COUNT(*) FROM jobs j WHERE j.brand_id = b.id) AS job_count
       FROM brands b
-      WHERE b.id = ?
-    `, [brandId])
+      WHERE b.id = ? AND b.user_id = ?
+    `, [brandId, req.user.id])
 
     if (brandRows.length === 0) {
       return res.status(404).json({ error: 'Workspace / Brand tidak ditemukan' })
@@ -239,9 +252,9 @@ router.post('/', maybeUploadLogo, async (req, res) => {
     const db = getDb()
 
     await db.execute(
-      `INSERT INTO brands (id, name, brand_type, niche, persona_description, tone_of_voice, logo_path, default_cta, default_subtitle_style)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [id, name, brandType, niche, personaDescription, toneOfVoice, logoPath, defaultCta, defaultSubtitleStyle]
+      `INSERT INTO brands (id, user_id, name, brand_type, niche, persona_description, tone_of_voice, logo_path, default_cta, default_subtitle_style)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [id, req.user.id, name, brandType, niche, personaDescription, toneOfVoice, logoPath, defaultCta, defaultSubtitleStyle]
     )
 
     const [rows] = await db.execute(`SELECT * FROM brands WHERE id = ?`, [id])
@@ -256,7 +269,7 @@ router.put('/:brandId', maybeUploadLogo, async (req, res) => {
   try {
     const { brandId } = req.params
     const db = getDb()
-    const [existingRows] = await db.execute(`SELECT * FROM brands WHERE id = ?`, [brandId])
+    const [existingRows] = await db.execute(`SELECT * FROM brands WHERE id = ? AND user_id = ?`, [brandId, req.user.id])
     if (existingRows.length === 0) {
       if (req.file) safeUnlink(req.file.path)
       return res.status(404).json({ error: 'Workspace / Brand tidak ditemukan' })
@@ -296,8 +309,8 @@ router.put('/:brandId', maybeUploadLogo, async (req, res) => {
       `UPDATE brands
        SET name = ?, brand_type = ?, niche = ?, persona_description = ?, tone_of_voice = ?,
            logo_path = ?, default_cta = ?, default_subtitle_style = ?, updated_at = NOW()
-       WHERE id = ?`,
-      [name, brandType, niche, personaDescription, toneOfVoice, logoPath, defaultCta, defaultSubtitleStyle, brandId]
+       WHERE id = ? AND user_id = ?`,
+      [name, brandType, niche, personaDescription, toneOfVoice, logoPath, defaultCta, defaultSubtitleStyle, brandId, req.user.id]
     )
 
     const [updated] = await db.execute(`
@@ -309,8 +322,8 @@ router.put('/:brandId', maybeUploadLogo, async (req, res) => {
         (SELECT COUNT(*) FROM assets a WHERE a.brand_id = b.id) AS asset_count,
         (SELECT COUNT(*) FROM voice_profiles vp WHERE vp.brand_id = b.id) AS voice_count,
         (SELECT COUNT(*) FROM jobs j WHERE j.brand_id = b.id) AS job_count
-      FROM brands b WHERE b.id = ?
-    `, [brandId])
+      FROM brands b WHERE b.id = ? AND b.user_id = ?
+    `, [brandId, req.user.id])
 
     res.json({ brand: formatBrand(updated[0]) })
   } catch (err) {
@@ -324,7 +337,7 @@ router.delete('/:brandId', async (req, res) => {
     const { brandId } = req.params
     const db = getDb()
 
-    const [brandRows] = await db.execute(`SELECT logo_path FROM brands WHERE id = ?`, [brandId])
+    const [brandRows] = await db.execute(`SELECT logo_path FROM brands WHERE id = ? AND user_id = ?`, [brandId, req.user.id])
     if (brandRows.length === 0) {
       return res.status(404).json({ error: 'Workspace / Brand tidak ditemukan' })
     }

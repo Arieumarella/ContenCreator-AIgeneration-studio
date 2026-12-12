@@ -10,9 +10,9 @@ import {
 
 const router = Router()
 
-router.get('/', async (_req, res) => {
+router.get('/', async (req, res) => {
   try {
-    const engines = await getEngineCatalogWithStatus()
+    const engines = await getEngineCatalogWithStatus(req.user.id)
     res.json({ engines })
   } catch (err) {
     res.status(500).json({ error: 'Gagal mengambil daftar engine video: ' + err.message })
@@ -42,7 +42,7 @@ router.put('/:provider', async (req, res) => {
       defaultModel,
       extraConfig,
       isEnabled,
-    })
+    }, req.user.id)
 
     res.json({ success: true, engine })
   } catch (err) {
@@ -57,7 +57,7 @@ router.delete('/:provider/key', async (req, res) => {
       return res.status(404).json({ error: `Provider engine "${provider}" tidak ditemukan` })
     }
 
-    const engine = await clearEngineApiKey(provider)
+    const engine = await clearEngineApiKey(provider, req.user.id)
     res.json({ success: true, engine })
   } catch (err) {
     res.status(500).json({ error: 'Gagal menghapus API key engine: ' + err.message })
@@ -72,7 +72,7 @@ router.post('/:provider/test', async (req, res) => {
     }
 
     const { apiKey, baseUrl, extraConfig } = req.body || {}
-    const result = await testEngineConnection(provider, { apiKey, baseUrl, extraConfig })
+    const result = await testEngineConnection(provider, { apiKey, baseUrl, extraConfig }, req.user.id)
     res.json(result)
   } catch (err) {
     res.status(500).json({ valid: false, message: err.message })

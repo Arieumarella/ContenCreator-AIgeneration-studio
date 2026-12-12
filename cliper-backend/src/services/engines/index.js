@@ -42,9 +42,9 @@ export function getEngineAdapter(provider) {
  * Merge static ENGINE_CATALOG with saved database configuration.
  * Never leaks raw or encrypted API keys to the client.
  */
-export async function getEngineCatalogWithStatus() {
+export async function getEngineCatalogWithStatus(userId) {
   const db = getDb()
-  const [rows] = await db.execute(`SELECT * FROM video_engine_configs`)
+  const [rows] = await db.execute(`SELECT * FROM video_engine_configs WHERE user_id = ?`, [userId])
   const savedMap = new Map(rows.map((r) => [r.provider, r]))
 
   return ENGINE_CATALOG.map((meta) => {
@@ -82,12 +82,12 @@ export async function getEngineCatalogWithStatus() {
  * Save provider configuration. Encrypts apiKey with AES-256-GCM when provided,
  * or preserves existing stored key when apiKey is omitted.
  */
-export async function saveEngineConfig(provider, { apiKey, baseUrl, defaultModel, extraConfig, isEnabled } = {}) {
+export async function saveEngineConfig(provider, { apiKey, baseUrl, defaultModel, extraConfig, isEnabled } = {}, userId) {
   const meta = findEngineMeta(provider)
   if (!meta) throw new Error(`Provider engine "${provider}" tidak dikenal`)
 
   const db = getDb()
-  const [existingRows] = await db.execute(`SELECT * FROM video_engine_configs WHERE provider = ?`, [provider])
+  const [existingRows] = await db.execute(`SELECT * FROM video_engine_configs WHERE provider = ? AND user_id = ?`, [provider, userId])
   const existing = existingRows[0] || null
 
   let encryptedKey = existing?.encrypted_api_key || null
@@ -111,8 +111,8 @@ export async function saveEngineConfig(provider, { apiKey, baseUrl, defaultModel
 
   await db.execute(
     `INSERT INTO video_engine_configs
-      (provider, display_name, encrypted_api_key, base_url, default_model, extra_config_json, is_enabled)
-     VALUES (?, ?, ?, ?, ?, ?, ?)
+      (user_id, provider, display_name, encrypted_api_key, base_url, default_model, extra_config_json, is_enabled)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
      ON DUPLICATE KEY UPDATE
        display_name = VALUES(display_name),
        encrypted_api_key = VALUES(encrypted_api_key),
@@ -121,36 +121,36 @@ export async function saveEngineConfig(provider, { apiKey, baseUrl, defaultModel
        extra_config_json = VALUES(extra_config_json),
        is_enabled = VALUES(is_enabled),
        updated_at = NOW()`,
-    [provider, meta.name, encryptedKey, finalBaseUrl, finalModel, finalExtra, finalEnabled]
+    [userId, provider, meta.name, encryptedKey, finalBaseUrl, finalModel, finalExtra, finalEnabled]
   )
 
-  const catalog = await getEngineCatalogWithStatus()
+  const catalog = await getEngineCatalogWithStatus(userId)
   return catalog.find((e) => e.provider === provider)
 }
 
-export async function clearEngineApiKey(provider) {
+export async function clearEngineApiKey(provider, userId) {
   const meta = findEngineMeta(provider)
   if (!meta) throw new Error(`Provider engine "${provider}" tidak dikenal`)
 
   const db = getDb()
   await db.execute(
-    `UPDATE video_engine_configs SET encrypted_api_key = NULL, updated_at = NOW() WHERE provider = ?`,
-    [provider]
+    `UPDATE video_engine_configs SET encrypted_api_key = NULL, updated_at = NOW() WHERE provider = ? AND user_id = ?`,
+    [provider, userId]
   )
 
-  const catalog = await getEngineCatalogWithStatus()
+  const catalog = await getEngineCatalogWithStatus(userId)
   return catalog.find((e) => e.provider === provider)
 }
 
 /**
  * Internal server-only helper returning decrypted credentials for pipelines & connection testing.
  */
-export async function getDecryptedEngineConfig(provider) {
+export async function getDecryptedEngineConfig(provider, userId) {
   const meta = findEngineMeta(provider)
   if (!meta) return null
 
   const db = getDb()
-  const [rows] = await db.execute(`SELECT * FROM video_engine_configs WHERE provider = ?`, [provider])
+  const [rows] = await db.execute(`SELECT * FROM video_engine_configs WHERE provider = ? AND user_id = ?`, [provider, userId])
   const row = rows[0] || null
 
   let apiKey = null
@@ -173,13 +173,13 @@ export async function getDecryptedEngineConfig(provider) {
   }
 }
 
-export async function testEngineConnection(provider, overrideCreds = {}) {
+export async function testEngineConnection(provider, overrideCreds = {}, userId) {
   const adapter = getEngineAdapter(provider)
   if (!adapter) {
     return { valid: false, message: `Adapter untuk "${provider}" tidak ditemukan` }
   }
 
-  const stored = await getDecryptedEngineConfig(provider)
+  const stored = await getDecryptedEngineConfig(provider, userId)
   const apiKey = (typeof overrideCreds.apiKey === 'string' && overrideCreds.apiKey.trim())
     ? overrideCreds.apiKey.trim()
     : stored?.apiKey
@@ -194,13 +194,13 @@ export async function testEngineConnection(provider, overrideCreds = {}) {
  * Standardized multi-engine video generation entry point:
  * generateVideo(provider, params) -> { videoPath, duration, metadata }
  */
-export async function generateVideo(provider, params = {}) {
+export async function generateVideo(provider, params = {}, userId) {
   const adapter = getEngineAdapter(provider)
   if (!adapter || typeof adapter.generateVideo !== 'function') {
     throw new Error(`Engine "${provider}" tidak ditemukan atau belum mengimplementasikan generateVideo()`)
   }
 
-  const stored = await getDecryptedEngineConfig(provider)
+  const stored = await getDecryptedEngineConfig(provider, userId)
   const apiKey = params.apiKey || stored?.apiKey || null
   if (stored?.meta?.requiresApiKey && !apiKey) {
     throw new Error(`API Key untuk engine "${stored.meta.name}" belum dikonfigurasi`)

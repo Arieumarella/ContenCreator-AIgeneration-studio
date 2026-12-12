@@ -16,11 +16,11 @@ function maskKey(plainKey) {
   return `••••${plainKey.slice(-4)}`
 }
 
-export async function getPexelsStatus() {
+export async function getPexelsStatus(userId) {
   const db = getDb()
   const [rows] = await db.execute(
-    `SELECT encrypted_api_key FROM video_engine_configs WHERE provider = ?`,
-    [STOCK_PROVIDER_ID]
+    `SELECT encrypted_api_key FROM video_engine_configs WHERE provider = ? AND user_id = ?`,
+    [STOCK_PROVIDER_ID, userId]
   )
   const enc = rows[0]?.encrypted_api_key
   if (!enc) return { configured: false, keyPreview: null }
@@ -32,14 +32,14 @@ export async function getPexelsStatus() {
   }
 }
 
-export async function getDecryptedPexelsKey(overrideHeaderKey = '') {
+export async function getDecryptedPexelsKey(overrideHeaderKey = '', userId) {
   if (typeof overrideHeaderKey === 'string' && overrideHeaderKey.trim()) {
     return overrideHeaderKey.trim()
   }
   const db = getDb()
   const [rows] = await db.execute(
-    `SELECT encrypted_api_key FROM video_engine_configs WHERE provider = ?`,
-    [STOCK_PROVIDER_ID]
+    `SELECT encrypted_api_key FROM video_engine_configs WHERE provider = ? AND user_id = ?`,
+    [STOCK_PROVIDER_ID, userId]
   )
   if (!rows[0]?.encrypted_api_key) return null
   try {
@@ -49,7 +49,7 @@ export async function getDecryptedPexelsKey(overrideHeaderKey = '') {
   }
 }
 
-export async function savePexelsKey(apiKey) {
+export async function savePexelsKey(apiKey, userId) {
   if (!apiKey || !String(apiKey).trim()) {
     throw new Error('API Key Pexels tidak boleh kosong')
   }
@@ -59,22 +59,22 @@ export async function savePexelsKey(apiKey) {
 
   await db.execute(
     `INSERT INTO video_engine_configs
-      (provider, display_name, encrypted_api_key, base_url, is_enabled)
-     VALUES (?, 'Pexels Stock HD', ?, 'https://api.pexels.com', 1)
+      (user_id, provider, display_name, encrypted_api_key, base_url, is_enabled)
+     VALUES (?, ?, 'Pexels Stock HD', ?, 'https://api.pexels.com', 1)
      ON DUPLICATE KEY UPDATE
        encrypted_api_key = VALUES(encrypted_api_key),
        updated_at = NOW()`,
-    [STOCK_PROVIDER_ID, encrypted]
+    [userId, STOCK_PROVIDER_ID, encrypted]
   )
 
   return { configured: true, keyPreview: maskKey(clean) }
 }
 
-export async function clearPexelsKey() {
+export async function clearPexelsKey(userId) {
   const db = getDb()
   await db.execute(
-    `UPDATE video_engine_configs SET encrypted_api_key = NULL, updated_at = NOW() WHERE provider = ?`,
-    [STOCK_PROVIDER_ID]
+    `UPDATE video_engine_configs SET encrypted_api_key = NULL, updated_at = NOW() WHERE provider = ? AND user_id = ?`,
+    [STOCK_PROVIDER_ID, userId]
   )
   return { configured: false, keyPreview: null }
 }
@@ -165,6 +165,7 @@ export async function importStockMediaToAsset({
   type = 'photo',
   title = 'Pexels Stock',
   brandId = null,
+  userId = null,
 }) {
   if (!downloadUrl || !/^https:\/\//i.test(downloadUrl)) {
     throw new Error('URL unduhan stock media tidak valid')
@@ -191,10 +192,11 @@ export async function importStockMediaToAsset({
     const db = getDb()
     await db.execute(
       `INSERT INTO assets
-        (id, brand_id, type, original_name, mime_type, file_size, file_path, thumbnail_path, extracted_text, extracted_pages_json, duration_sec, metadata_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        (id, user_id, brand_id, type, original_name, mime_type, file_size, file_path, thumbnail_path, extracted_text, extracted_pages_json, duration_sec, metadata_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         assetId,
+        userId,
         brandId || null,
         processed.type,
         originalName,

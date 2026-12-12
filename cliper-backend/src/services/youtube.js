@@ -5,7 +5,11 @@ import { existsSync, readdirSync } from 'fs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const RAW_DIR = join(__dirname, '..', '..', 'uploads', 'raw_videos')
-const COOKIES_PATH = join(__dirname, '..', '..', 'cookies.txt')
+const COOKIES_DIR = join(__dirname, '..', '..', 'uploads', 'cookies')
+
+export function cookiesPath(userId) {
+  return userId ? join(COOKIES_DIR, `cookies-${userId}.txt`) : join(__dirname, '..', '..', 'cookies.txt')
+}
 
 function runYtDlp(args) {
   return new Promise((resolve, reject) => {
@@ -27,7 +31,7 @@ function runYtDlp(args) {
 }
 
 const COOKIE_ATTEMPTS = [
-  () => existsSync(COOKIES_PATH) ? ['--cookies', COOKIES_PATH] : null,
+  (path) => existsSync(path) ? ['--cookies', path] : null,
   () => ['--cookies-from-browser', 'firefox'],
   () => ['--cookies-from-browser', 'chrome'],
   () => ['--cookies-from-browser', 'edge'],
@@ -51,13 +55,14 @@ function findVideo(jobId) {
   return null
 }
 
-export async function downloadYoutube(url, jobId) {
+export async function downloadYoutube(url, jobId, userId) {
   const outputPath = join(RAW_DIR, `${jobId}.%(ext)s`)
   const baseArgs = ['--no-playlist', '--no-warnings']
   const format = ['-f', 'bestvideo[height<=1080]+bestaudio/best[height<=1080]']
+  const cookieFile = cookiesPath(userId)
 
   for (const getArgs of COOKIE_ATTEMPTS) {
-    const cookies = getArgs()
+    const cookies = getArgs(cookieFile)
     if (cookies === null) continue
     try {
       await runYtDlp([
@@ -81,4 +86,4 @@ export async function downloadYoutube(url, jobId) {
   )
 }
 
-export { COOKIES_PATH }
+export { COOKIES_DIR }

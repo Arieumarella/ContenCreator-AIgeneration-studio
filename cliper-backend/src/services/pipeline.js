@@ -119,7 +119,7 @@ export async function processJob(jobId, type, sourcePath, openaiKey, deepseekKey
     let masterVideo = sourcePath
 
     if (type === 'youtube') {
-      masterVideo = await downloadYoutube(sourcePath, jobId)
+      masterVideo = await downloadYoutube(sourcePath, jobId, job.user_id)
     }
 
     await updateJobStatus(jobId, 'extracting')

@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useBrands } from '../../context/BrandContext'
 import { useTheme } from '../../context/ThemeContext'
+import { useAuth } from '../../context/AuthContext'
 
 const PAGE_META = {
   '/': {
@@ -53,20 +54,32 @@ const PAGE_META = {
 export default function Topbar({ onOpenMobile, hasCoreApiKey = false }) {
   const { activeBrand } = useBrands()
   const { theme, toggleTheme } = useTheme()
+  const { user, logout } = useAuth()
   const location = useLocation()
   const navigate = useNavigate()
   const [showCreateMenu, setShowCreateMenu] = useState(false)
+  const [showUserMenu, setShowUserMenu] = useState(false)
   const createRef = useRef(null)
+  const userRef = useRef(null)
 
   useEffect(() => {
     const handleClickOutside = (e) => {
       if (createRef.current && !createRef.current.contains(e.target)) {
         setShowCreateMenu(false)
       }
+      if (userRef.current && !userRef.current.contains(e.target)) {
+        setShowUserMenu(false)
+      }
     }
     document.addEventListener('mousedown', handleClickOutside)
     return () => document.removeEventListener('mousedown', handleClickOutside)
   }, [])
+
+  const handleLogout = async () => {
+    setShowUserMenu(false)
+    await logout()
+    navigate('/login', { replace: true })
+  }
 
   const meta = PAGE_META[location.pathname] || {
     title: 'Cliper Studio',
@@ -130,6 +143,55 @@ export default function Topbar({ onOpenMobile, hasCoreApiKey = false }) {
             <span className={`w-1.5 h-1.5 rounded-full ${hasCoreApiKey ? 'bg-emerald-400' : 'bg-amber-400 animate-pulse'}`} />
             <span>{hasCoreApiKey ? 'API Siap' : 'Setup API'}</span>
           </Link>
+
+          <div className="relative" ref={userRef}>
+            <button
+              type="button"
+              onClick={() => setShowUserMenu((v) => !v)}
+              className="flex items-center gap-2 pl-1.5 pr-2.5 py-1.5 rounded-xl border border-slate-800 bg-slate-900/70 hover:bg-slate-800 text-slate-300 transition-colors cursor-pointer"
+              title={user?.email || 'Akun'}
+            >
+              <span className="w-7 h-7 rounded-lg bg-indigo-600/25 border border-indigo-500/30 text-indigo-300 text-[11px] font-black flex items-center justify-center shrink-0">
+                {(user?.name || user?.email || 'U').slice(0, 1).toUpperCase()}
+              </span>
+              <span className="hidden sm:block text-[11px] font-bold max-w-[110px] truncate">
+                {user?.name || user?.email || 'Pengguna'}
+              </span>
+            </button>
+
+            {showUserMenu && (
+              <div className="absolute right-0 top-full mt-2 w-56 bg-slate-900 border border-slate-700 rounded-2xl p-2 shadow-2xl z-50 space-y-1">
+                <div className="px-2.5 py-2 border-b border-slate-800">
+                  <div className="text-xs font-bold text-slate-100 truncate">{user?.name || 'Pengguna'}</div>
+                  <div className="text-[10px] text-slate-500 truncate">{user?.email}</div>
+                  <div className="text-[10px] text-indigo-400 font-bold uppercase tracking-wider mt-0.5">{user?.role || 'user'}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => { setShowUserMenu(false); navigate('/pengaturan?tab=account') }}
+                  className="w-full text-left px-2.5 py-2 rounded-xl text-[11px] font-semibold text-slate-300 hover:bg-slate-800/80 transition-colors cursor-pointer"
+                >
+                  Akun &amp; Password
+                </button>
+                {user?.role === 'admin' && (
+                  <button
+                    type="button"
+                    onClick={() => { setShowUserMenu(false); navigate('/pengaturan?tab=users') }}
+                    className="w-full text-left px-2.5 py-2 rounded-xl text-[11px] font-semibold text-slate-300 hover:bg-slate-800/80 transition-colors cursor-pointer"
+                  >
+                    Kelola Pengguna
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="w-full text-left px-2.5 py-2 rounded-xl text-[11px] font-bold text-red-400 hover:bg-red-500/10 transition-colors cursor-pointer"
+                >
+                  Keluar
+                </button>
+              </div>
+            )}
+          </div>
 
           <button
             type="button"

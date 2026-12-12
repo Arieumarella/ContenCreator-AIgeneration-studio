@@ -100,9 +100,9 @@ export function findIntegrationMeta(provider) {
   return PUBLISHER_INTEGRATION_CATALOG.find((p) => p.provider === provider) || null
 }
 
-export async function getPublisherIntegrationsWithStatus() {
+export async function getPublisherIntegrationsWithStatus(userId) {
   const db = getDb()
-  const [rows] = await db.execute(`SELECT * FROM publisher_integrations`)
+  const [rows] = await db.execute(`SELECT * FROM publisher_integrations WHERE user_id = ?`, [userId])
   const map = new Map(rows.map((r) => [r.provider, r]))
 
   return PUBLISHER_INTEGRATION_CATALOG.map((meta) => {
@@ -136,11 +136,11 @@ export async function getPublisherIntegrationsWithStatus() {
   })
 }
 
-export async function getDecryptedIntegration(provider) {
+export async function getDecryptedIntegration(provider, userId) {
   const meta = findIntegrationMeta(provider)
   if (!meta) return null
   const db = getDb()
-  const [rows] = await db.execute(`SELECT * FROM publisher_integrations WHERE provider = ?`, [provider])
+  const [rows] = await db.execute(`SELECT * FROM publisher_integrations WHERE provider = ? AND user_id = ?`, [provider, userId])
   const row = rows[0] || null
   let apiKey = null
   if (row?.encrypted_api_key) {
@@ -160,9 +160,9 @@ export async function getDecryptedIntegration(provider) {
   }
 }
 
-export async function getAllDecryptedIntegrationsMap() {
+export async function getAllDecryptedIntegrationsMap(userId) {
   const db = getDb()
-  const [rows] = await db.execute(`SELECT * FROM publisher_integrations`)
+  const [rows] = await db.execute(`SELECT * FROM publisher_integrations WHERE user_id = ?`, [userId])
   const map = new Map()
   for (const row of rows) {
     let apiKey = null
@@ -180,12 +180,12 @@ export async function getAllDecryptedIntegrationsMap() {
   return map
 }
 
-export async function savePublisherIntegration(provider, { apiKey, endpointUrl, extraConfig, isEnabled } = {}) {
+export async function savePublisherIntegration(provider, { apiKey, endpointUrl, extraConfig, isEnabled } = {}, userId) {
   const meta = findIntegrationMeta(provider)
   if (!meta) throw new Error(`Provider integrasi publisher "${provider}" tidak ditemukan`)
 
   const db = getDb()
-  const [rows] = await db.execute(`SELECT * FROM publisher_integrations WHERE provider = ?`, [provider])
+  const [rows] = await db.execute(`SELECT * FROM publisher_integrations WHERE provider = ? AND user_id = ?`, [provider, userId])
   const existing = rows[0] || null
 
   let encryptedKey = existing?.encrypted_api_key || null
@@ -205,8 +205,8 @@ export async function savePublisherIntegration(provider, { apiKey, endpointUrl, 
 
   await db.execute(
     `INSERT INTO publisher_integrations
-      (provider, display_name, encrypted_api_key, endpoint_url, extra_config_json, is_enabled)
-     VALUES (?, ?, ?, ?, ?, ?)
+      (user_id, provider, display_name, encrypted_api_key, endpoint_url, extra_config_json, is_enabled)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
      ON DUPLICATE KEY UPDATE
        display_name = VALUES(display_name),
        encrypted_api_key = VALUES(encrypted_api_key),
@@ -214,27 +214,27 @@ export async function savePublisherIntegration(provider, { apiKey, endpointUrl, 
        extra_config_json = VALUES(extra_config_json),
        is_enabled = VALUES(is_enabled),
        updated_at = NOW()`,
-    [provider, meta.name, encryptedKey, nextEndpoint, nextExtra, nextEnabled]
+    [userId, provider, meta.name, encryptedKey, nextEndpoint, nextExtra, nextEnabled]
   )
 
-  const list = await getPublisherIntegrationsWithStatus()
+  const list = await getPublisherIntegrationsWithStatus(userId)
   return list.find((p) => p.provider === provider)
 }
 
-export async function clearPublisherIntegrationKey(provider) {
+export async function clearPublisherIntegrationKey(provider, userId) {
   const meta = findIntegrationMeta(provider)
   if (!meta) throw new Error(`Provider "${provider}" tidak ditemukan`)
   const db = getDb()
   await db.execute(
-    `UPDATE publisher_integrations SET encrypted_api_key = NULL, updated_at = NOW() WHERE provider = ?`,
-    [provider]
+    `UPDATE publisher_integrations SET encrypted_api_key = NULL, updated_at = NOW() WHERE provider = ? AND user_id = ?`,
+    [provider, userId]
   )
-  const list = await getPublisherIntegrationsWithStatus()
+  const list = await getPublisherIntegrationsWithStatus(userId)
   return list.find((p) => p.provider === provider)
 }
 
-export async function testPublisherIntegration(provider, override = {}) {
-  const stored = await getDecryptedIntegration(provider)
+export async function testPublisherIntegration(provider, override = {}, userId) {
+  const stored = await getDecryptedIntegration(provider, userId)
   if (!stored) return { valid: false, message: `Provider "${provider}" tidak ditemukan` }
 
   const apiKey = (typeof override.apiKey === 'string' && override.apiKey.trim()) ? override.apiKey.trim() : stored.apiKey
@@ -364,7 +364,7 @@ export async function dispatchPublishJob(scheduleRow) {
     post = pRows[0]
   }
 
-  const integrationsMap = await getAllDecryptedIntegrationsMap()
+  const integrationsMap = await getAllDecryptedIntegrationsMap(schedule.user_id)
   const publicBaseUrl = integrationsMap.get('public_host')?.endpointUrl || ''
   const channel = schedule.publisher_channel
 

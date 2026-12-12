@@ -1,22 +1,30 @@
 /* eslint-disable react-refresh/only-export-components */
 import { createContext, useContext, useState, useEffect, useCallback } from 'react'
 import { getBrands } from '../services/api'
+import { useAuth } from './AuthContext'
 
 const BrandContext = createContext(null)
 
 export function BrandProvider({ children }) {
+  const { user } = useAuth()
+  const brandStorageKey = user?.id ? `cliper:${user.id}:activeBrandId` : 'cliper_activeBrandId'
   const [brands, setBrands] = useState([])
-  const [activeBrandId, setActiveBrandIdState] = useState(() => localStorage.getItem('cliper_activeBrandId') || '')
+  const [activeBrandId, setActiveBrandIdState] = useState(() => localStorage.getItem(brandStorageKey) || '')
   const [loading, setLoading] = useState(true)
 
   const refreshBrands = useCallback(async () => {
+    if (!user) {
+      setBrands([])
+      setLoading(false)
+      return
+    }
     try {
       const res = await getBrands()
       const list = res.data.brands || []
       setBrands(list)
       setActiveBrandIdState((currentId) => {
         if (currentId && !list.some((b) => b.id === currentId)) {
-          localStorage.removeItem('cliper_activeBrandId')
+          localStorage.removeItem(brandStorageKey)
           return ''
         }
         return currentId
@@ -26,18 +34,25 @@ export function BrandProvider({ children }) {
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [user, brandStorageKey])
 
   useEffect(() => {
+    if (!user) return undefined
     let active = true
-    getBrands()
+    const storedId = localStorage.getItem(brandStorageKey) || ''
+    Promise.resolve()
+      .then(() => {
+        if (!active) return null
+        setActiveBrandIdState(storedId)
+        return getBrands()
+      })
       .then((res) => {
-        if (!active) return
+        if (!active || !res) return
         const list = res.data.brands || []
         setBrands(list)
         setActiveBrandIdState((currentId) => {
           if (currentId && !list.some((b) => b.id === currentId)) {
-            localStorage.removeItem('cliper_activeBrandId')
+            localStorage.removeItem(brandStorageKey)
             return ''
           }
           return currentId
@@ -50,17 +65,17 @@ export function BrandProvider({ children }) {
         if (active) setLoading(false)
       })
     return () => { active = false }
-  }, [])
+  }, [user, brandStorageKey])
 
   const setActiveBrandId = useCallback((id) => {
     const val = id || ''
     setActiveBrandIdState(val)
     if (val) {
-      localStorage.setItem('cliper_activeBrandId', val)
+      localStorage.setItem(brandStorageKey, val)
     } else {
-      localStorage.removeItem('cliper_activeBrandId')
+      localStorage.removeItem(brandStorageKey)
     }
-  }, [])
+  }, [brandStorageKey])
 
   const activeBrand = brands.find((b) => b.id === activeBrandId) || null
 

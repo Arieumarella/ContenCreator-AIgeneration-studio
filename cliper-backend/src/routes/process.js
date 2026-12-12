@@ -5,6 +5,7 @@ import { uploadVideo } from '../middleware/upload.js'
 import { processJob } from '../services/pipeline.js'
 import { processEssayJob } from '../services/essay_pipeline.js'
 import { validateVoiceProfileReady } from '../services/voice_cloning.js'
+import { findOwnedBrand, findOwnedProduct } from '../services/access.js'
 
 const router = Router()
 
@@ -57,17 +58,24 @@ router.post('/youtube', async (req, res) => {
       return res.status(400).json({ error: 'API Key Google TTS wajib diisi untuk menggunakan Google Voice Over' })
     }
     if (ttsEngine === 'voice_clone') {
-      const vCheck = await validateVoiceProfileReady(voiceProfileId)
+      const vCheck = await validateVoiceProfileReady(voiceProfileId, req.user.id)
       if (!vCheck.ok) return res.status(400).json({ error: vCheck.error })
     }
+  }
+
+  if (brandId && !(await findOwnedBrand(req.user.id, brandId))) {
+    return res.status(404).json({ error: 'Workspace / Brand tidak ditemukan' })
+  }
+  if (productId && !(await findOwnedProduct(req.user.id, productId))) {
+    return res.status(404).json({ error: 'Produk tidak ditemukan' })
   }
 
   const jobId = uuidv4()
   const db = getDb()
 
   await db.execute(
-    `INSERT INTO jobs (id, type, source_url, aspect_ratio, clip_count, use_subtitle, use_scene_cut, deepseek_model, target_duration, video_quality, subtitle_style, thumbnail_style, reframe_mode, user_prompt, transcription_engine, use_cover_intro, cover_intro_duration, tts_engine, tts_gender, voice_profile_id, brand_id, product_id, status) VALUES (?, 'youtube', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
-    [jobId, url, aspectRatio, clipCount, useSubtitle ? 1 : 0, useSceneCut ? 1 : 0, deepseekModel, targetDuration, videoQuality, subtitleStyle, thumbnailStyle, reframeMode, userPrompt, transcriptionEngine, useCoverIntro ? 1 : 0, coverIntroDuration, ttsEngine, ttsGender, voiceProfileId, brandId, productId]
+    `INSERT INTO jobs (id, user_id, type, source_url, aspect_ratio, clip_count, use_subtitle, use_scene_cut, deepseek_model, target_duration, video_quality, subtitle_style, thumbnail_style, reframe_mode, user_prompt, transcription_engine, use_cover_intro, cover_intro_duration, tts_engine, tts_gender, voice_profile_id, brand_id, product_id, status) VALUES (?, ?, 'youtube', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+    [jobId, req.user.id, url, aspectRatio, clipCount, useSubtitle ? 1 : 0, useSceneCut ? 1 : 0, deepseekModel, targetDuration, videoQuality, subtitleStyle, thumbnailStyle, reframeMode, userPrompt, transcriptionEngine, useCoverIntro ? 1 : 0, coverIntroDuration, ttsEngine, ttsGender, voiceProfileId, brandId, productId]
   )
 
   processJob(jobId, 'youtube', url, transcriptionKey, deepseekKey, googleTtsKey)
@@ -127,17 +135,24 @@ router.post('/upload', (req, res) => {
         return res.status(400).json({ error: 'API Key Google TTS wajib diisi untuk menggunakan Google Voice Over' })
       }
       if (ttsEngine === 'voice_clone') {
-        const vCheck = await validateVoiceProfileReady(voiceProfileId)
+        const vCheck = await validateVoiceProfileReady(voiceProfileId, req.user.id)
         if (!vCheck.ok) return res.status(400).json({ error: vCheck.error })
       }
+    }
+
+    if (brandId && !(await findOwnedBrand(req.user.id, brandId))) {
+      return res.status(404).json({ error: 'Workspace / Brand tidak ditemukan' })
+    }
+    if (productId && !(await findOwnedProduct(req.user.id, productId))) {
+      return res.status(404).json({ error: 'Produk tidak ditemukan' })
     }
 
     const jobId = uuidv4()
     const db = getDb()
 
     await db.execute(
-      `INSERT INTO jobs (id, type, source_url, original_filename, aspect_ratio, clip_count, use_subtitle, use_scene_cut, deepseek_model, target_duration, video_quality, subtitle_style, thumbnail_style, reframe_mode, user_prompt, transcription_engine, use_cover_intro, cover_intro_duration, tts_engine, tts_gender, voice_profile_id, brand_id, product_id, status) VALUES (?, 'upload', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
-      [jobId, req.file.filename, req.file.originalname, aspectRatio, clipCount, useSubtitle ? 1 : 0, useSceneCut ? 1 : 0, deepseekModel, targetDuration, videoQuality, subtitleStyle, thumbnailStyle, reframeMode, userPrompt, transcriptionEngine, useCoverIntro ? 1 : 0, coverIntroDuration, ttsEngine, ttsGender, voiceProfileId, brandId, productId]
+      `INSERT INTO jobs (id, user_id, type, source_url, original_filename, aspect_ratio, clip_count, use_subtitle, use_scene_cut, deepseek_model, target_duration, video_quality, subtitle_style, thumbnail_style, reframe_mode, user_prompt, transcription_engine, use_cover_intro, cover_intro_duration, tts_engine, tts_gender, voice_profile_id, brand_id, product_id, status) VALUES (?, ?, 'upload', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+      [jobId, req.user.id, req.file.filename, req.file.originalname, aspectRatio, clipCount, useSubtitle ? 1 : 0, useSceneCut ? 1 : 0, deepseekModel, targetDuration, videoQuality, subtitleStyle, thumbnailStyle, reframeMode, userPrompt, transcriptionEngine, useCoverIntro ? 1 : 0, coverIntroDuration, ttsEngine, ttsGender, voiceProfileId, brandId, productId]
     )
 
     const videoPath = req.file.path
@@ -174,8 +189,15 @@ router.post('/essay', async (req, res) => {
     return res.status(400).json({ error: 'API Key Google TTS wajib diisi untuk menggunakan Google Voice Over' })
   }
   if (ttsEngine === 'voice_clone') {
-    const vCheck = await validateVoiceProfileReady(voiceProfileId)
+    const vCheck = await validateVoiceProfileReady(voiceProfileId, req.user.id)
     if (!vCheck.ok) return res.status(400).json({ error: vCheck.error })
+  }
+
+  if (brandId && !(await findOwnedBrand(req.user.id, brandId))) {
+    return res.status(404).json({ error: 'Workspace / Brand tidak ditemukan' })
+  }
+  if (productId && !(await findOwnedProduct(req.user.id, productId))) {
+    return res.status(404).json({ error: 'Produk tidak ditemukan' })
   }
 
   const jobId = uuidv4()
@@ -183,9 +205,9 @@ router.post('/essay', async (req, res) => {
 
   try {
     await db.execute(
-      `INSERT INTO jobs (id, type, source_url, aspect_ratio, use_subtitle, subtitle_style, user_prompt, tts_engine, tts_gender, voice_profile_id, brand_id, product_id, status)
-       VALUES (?, 'essay', ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
-      [jobId, prompt, aspectRatio, subtitleStyle, prompt, ttsEngine, ttsGender, voiceProfileId, brandId, productId]
+      `INSERT INTO jobs (id, user_id, type, source_url, aspect_ratio, use_subtitle, subtitle_style, user_prompt, tts_engine, tts_gender, voice_profile_id, brand_id, product_id, status)
+       VALUES (?, ?, 'essay', ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+      [jobId, req.user.id, prompt, aspectRatio, subtitleStyle, prompt, ttsEngine, ttsGender, voiceProfileId, brandId, productId]
     )
 
     processEssayJob(jobId, prompt, { aspectRatio, subtitleStyle, ttsEngine, ttsGender, voiceProfileId }, { openaiKey, deepseekKey, googleTtsKey })

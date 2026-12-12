@@ -467,6 +467,63 @@ export async function initDb() {
     await pool.execute(`ALTER TABLE jobs ADD COLUMN voice_profile_id VARCHAR(36) DEFAULT NULL`)
   } catch {}
 
+  // === AUTH: USERS & SESSIONS ===
+  await pool.execute(`
+    CREATE TABLE IF NOT EXISTS users (
+      id VARCHAR(36) PRIMARY KEY,
+      email VARCHAR(190) NOT NULL,
+      name VARCHAR(150) NOT NULL,
+      password_hash VARCHAR(255) NOT NULL,
+      role ENUM('admin','user') NOT NULL DEFAULT 'user',
+      status ENUM('active','disabled') NOT NULL DEFAULT 'active',
+      last_login_at DATETIME DEFAULT NULL,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      UNIQUE KEY unique_users_email (email)
+    )
+  `)
+
+  await pool.execute(`
+    CREATE TABLE IF NOT EXISTS sessions (
+      token_hash CHAR(64) PRIMARY KEY,
+      user_id VARCHAR(36) NOT NULL,
+      expires_at DATETIME NOT NULL,
+      user_agent VARCHAR(255) DEFAULT NULL,
+      ip VARCHAR(64) DEFAULT NULL,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      last_seen_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_sessions_user (user_id),
+      INDEX idx_sessions_expiry (expires_at),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    )
+  `)
+
+  // === MULTI-USER OWNERSHIP COLUMNS ===
+  for (const table of ['brands', 'jobs', 'content_posts', 'assets', 'publish_schedules', 'voice_profiles', 'video_styles', 'user_tokens']) {
+    try {
+      await pool.execute(`ALTER TABLE ${table} ADD COLUMN user_id VARCHAR(36) DEFAULT NULL`)
+    } catch {}
+    try {
+      await pool.execute(`CREATE INDEX idx_${table}_user ON ${table} (user_id)`)
+    } catch {}
+  }
+
+  // Per-user provider configs: primary key becomes (user_id, provider).
+  for (const table of ['video_engine_configs', 'publisher_integrations', 'voice_provider_configs']) {
+    try {
+      await pool.execute(`ALTER TABLE ${table} ADD COLUMN user_id VARCHAR(36) NOT NULL DEFAULT '__legacy__'`)
+    } catch {}
+    try {
+      await pool.execute(`ALTER TABLE ${table} DROP PRIMARY KEY`)
+    } catch {}
+    try {
+      await pool.execute(`ALTER TABLE ${table} ADD PRIMARY KEY (user_id, provider)`)
+    } catch {}
+    try {
+      await pool.execute(`CREATE INDEX idx_${table}_user ON ${table} (user_id)`)
+    } catch {}
+  }
+
   console.log('[DB] MySQL siap')
   return pool
 }

@@ -15,6 +15,16 @@ import { validateVoiceProfileReady } from '../services/voice_cloning.js'
 
 const router = Router()
 
+router.param('jobId', async (req, res, next, jobId) => {
+  try {
+    const [rows] = await getDb().execute(`SELECT id FROM jobs WHERE id = ? AND user_id = ?`, [jobId, req.user.id])
+    if (rows.length === 0) return res.status(404).json({ error: 'Proyek Studio tidak ditemukan' })
+    next()
+  } catch (err) {
+    res.status(500).json({ error: 'Gagal memeriksa proyek: ' + err.message })
+  }
+})
+
 const VALID_ASPECTS = ['9:16', '16:9', '1:1']
 const VALID_DURATIONS = ['15-30s', '30-60s', '1-3m', '5-15m']
 const VALID_SUBTITLE_STYLES = ['tiktok-yellow', 'neon-green', 'cyberpunk', 'classic-white', 'hot-pink', 'hormozi-box']
@@ -105,7 +115,7 @@ router.post('/storyboard', async (req, res) => {
     // Load optional references to resolve defaults
     let style = null
     if (styleId) {
-      const [sRows] = await db.execute(`SELECT * FROM video_styles WHERE id = ?`, [styleId])
+      const [sRows] = await db.execute(`SELECT * FROM video_styles WHERE id = ? AND (is_system = 1 OR user_id = ?)`, [styleId, req.user.id])
       if (sRows.length > 0) {
         style = {
           ...sRows[0],
@@ -116,13 +126,16 @@ router.post('/storyboard', async (req, res) => {
 
     let brand = null
     if (brandId) {
-      const [bRows] = await db.execute(`SELECT * FROM brands WHERE id = ?`, [brandId])
+      const [bRows] = await db.execute(`SELECT * FROM brands WHERE id = ? AND user_id = ?`, [brandId, req.user.id])
       if (bRows.length > 0) brand = bRows[0]
     }
 
     let product = null
     if (productId) {
-      const [pRows] = await db.execute(`SELECT * FROM brand_products WHERE id = ?`, [productId])
+      const [pRows] = await db.execute(
+        `SELECT p.* FROM brand_products p JOIN brands b ON b.id = p.brand_id WHERE p.id = ? AND b.user_id = ?`,
+        [productId, req.user.id]
+      )
       if (pRows.length > 0) {
         const raw = pRows[0]
         const assets = parseJsonSafe(raw.assets_json, [])
@@ -157,21 +170,22 @@ router.post('/storyboard', async (req, res) => {
       return res.status(400).json({ error: ttsErr })
     }
     if (ttsEngine === 'voice_clone') {
-      const vCheck = await validateVoiceProfileReady(voiceProfileId)
+      const vCheck = await validateVoiceProfileReady(voiceProfileId, req.user.id)
       if (!vCheck.ok) {
         return res.status(400).json({ error: vCheck.error })
       }
     }
 
-    const attachedAssets = await loadAssetsByIds(attachedAssetIds)
+    const attachedAssets = await loadAssetsByIds(attachedAssetIds, req.user.id)
 
     await db.execute(
       `INSERT INTO jobs
-        (id, type, source_url, aspect_ratio, use_subtitle, subtitle_style, user_prompt, tts_engine, tts_gender, voice_profile_id,
+        (id, user_id, type, source_url, aspect_ratio, use_subtitle, subtitle_style, user_prompt, tts_engine, tts_gender, voice_profile_id,
          brand_id, product_id, style_id, engine_provider, engine_model, render_mode, duration_preset, use_native_audio, attached_asset_ids_json, status)
-       VALUES (?, 'studio', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'generating_script')`,
+       VALUES (?, ?, 'studio', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'generating_script')`,
       [
         jobId,
+        req.user.id,
         prompt,
         aspectRatio,
         useSubtitle ? 1 : 0,
@@ -453,7 +467,7 @@ router.put('/:jobId/scenes', async (req, res) => {
     await db.execute(`DELETE FROM studio_scenes WHERE job_id = ?`, [jobId])
 
     const referencedWsIds = incomingScenes.map((sc) => sc.workspaceAssetId || sc.workspace_asset_id).filter(Boolean)
-    const referencedWsAssets = await loadAssetsByIds(referencedWsIds)
+    const referencedWsAssets = await loadAssetsByIds(referencedWsIds, req.user.id)
     const wsAssetTypeMap = new Map(referencedWsAssets.map((a) => [a.id, a.type]))
 
     for (let i = 0; i < incomingScenes.length; i++) {

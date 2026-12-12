@@ -98,8 +98,8 @@ router.get('/', async (req, res) => {
       FROM assets a
       LEFT JOIN brands b ON b.id = a.brand_id
     `
-    const conditions = []
-    const params = []
+    const conditions = ['a.user_id = ?']
+    const params = [req.user.id]
 
     if (brandId && brandId !== 'all') {
       if (includeGlobal === 'true' || includeGlobal === '1') {
@@ -141,7 +141,7 @@ router.post('/upload', handleUploadMiddleware, async (req, res) => {
     const db = getDb()
 
     if (brandId) {
-      const [bRows] = await db.execute(`SELECT id FROM brands WHERE id = ?`, [brandId])
+      const [bRows] = await db.execute(`SELECT id FROM brands WHERE id = ? AND user_id = ?`, [brandId, req.user.id])
       if (bRows.length === 0) {
         for (const f of files) {
           if (f.path && existsSync(f.path)) unlinkSync(f.path)
@@ -161,10 +161,11 @@ router.post('/upload', handleUploadMiddleware, async (req, res) => {
 
       await db.execute(
         `INSERT INTO assets
-          (id, brand_id, type, original_name, mime_type, file_size, file_path, thumbnail_path, extracted_text, extracted_pages_json, duration_sec, metadata_json)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          (id, user_id, brand_id, type, original_name, mime_type, file_size, file_path, thumbnail_path, extracted_text, extracted_pages_json, duration_sec, metadata_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           assetId,
+          req.user.id,
           brandId,
           processed.type,
           file.originalname,
@@ -204,9 +205,9 @@ router.post('/upload', handleUploadMiddleware, async (req, res) => {
 // PEXELS STOCK MEDIA HD (STATIC ROUTES BEFORE /:assetId)
 // ============================================================
 
-router.get('/stock/config', async (_req, res) => {
+router.get('/stock/config', async (req, res) => {
   try {
-    res.json(await getPexelsStatus())
+    res.json(await getPexelsStatus(req.user.id))
   } catch (err) {
     res.status(500).json({ error: 'Gagal membaca status API Key Pexels: ' + err.message })
   }
@@ -218,16 +219,16 @@ router.put('/stock/config', async (req, res) => {
     if (!apiKey || !String(apiKey).trim()) {
       return res.status(400).json({ error: 'API Key Pexels wajib diisi' })
     }
-    const status = await savePexelsKey(apiKey)
+    const status = await savePexelsKey(apiKey, req.user.id)
     res.json({ success: true, ...status })
   } catch (err) {
     res.status(500).json({ error: 'Gagal menyimpan API Key Pexels: ' + err.message })
   }
 })
 
-router.delete('/stock/config', async (_req, res) => {
+router.delete('/stock/config', async (req, res) => {
   try {
-    const status = await clearPexelsKey()
+    const status = await clearPexelsKey(req.user.id)
     res.json({ success: true, ...status })
   } catch (err) {
     res.status(500).json({ error: 'Gagal menghapus API Key Pexels: ' + err.message })
@@ -236,7 +237,7 @@ router.delete('/stock/config', async (_req, res) => {
 
 router.get('/stock/search', async (req, res) => {
   try {
-    const apiKey = await getDecryptedPexelsKey(req.headers['x-pexels-api-key'] || '')
+    const apiKey = await getDecryptedPexelsKey(req.headers['x-pexels-api-key'] || '', req.user.id)
     if (!apiKey) {
       return res.status(400).json({
         error: 'API Key Pexels belum dikonfigurasi. Ambil key gratis di pexels.com/api lalu simpan di pengaturan Stock Media.',
@@ -270,7 +271,7 @@ router.post('/stock/import', async (req, res) => {
     const db = getDb()
     const cleanBrandId = (brandId || '').trim() || null
     if (cleanBrandId) {
-      const [bRows] = await db.execute(`SELECT id FROM brands WHERE id = ?`, [cleanBrandId])
+      const [bRows] = await db.execute(`SELECT id FROM brands WHERE id = ? AND user_id = ?`, [cleanBrandId, req.user.id])
       if (bRows.length === 0) {
         return res.status(404).json({ error: 'Workspace tidak ditemukan' })
       }
@@ -281,6 +282,7 @@ router.post('/stock/import', async (req, res) => {
       type: type === 'video' ? 'video' : 'photo',
       title,
       brandId: cleanBrandId,
+      userId: req.user.id,
     })
 
     const [joined] = await db.execute(
@@ -301,8 +303,8 @@ router.get('/:assetId', async (req, res) => {
   try {
     const db = getDb()
     const [rows] = await db.execute(
-      `SELECT a.*, b.name AS brand_name FROM assets a LEFT JOIN brands b ON b.id = a.brand_id WHERE a.id = ?`,
-      [req.params.assetId]
+      `SELECT a.*, b.name AS brand_name FROM assets a LEFT JOIN brands b ON b.id = a.brand_id WHERE a.id = ? AND a.user_id = ?`,
+      [req.params.assetId, req.user.id]
     )
     if (rows.length === 0) {
       return res.status(404).json({ error: 'Aset tidak ditemukan' })
@@ -316,7 +318,7 @@ router.get('/:assetId', async (req, res) => {
 router.get('/:assetId/file', async (req, res) => {
   try {
     const db = getDb()
-    const [rows] = await db.execute(`SELECT file_path FROM assets WHERE id = ?`, [req.params.assetId])
+    const [rows] = await db.execute(`SELECT file_path FROM assets WHERE id = ? AND user_id = ?`, [req.params.assetId, req.user.id])
     if (rows.length === 0 || !rows[0].file_path) {
       return res.status(404).json({ error: 'File aset tidak ditemukan' })
     }
@@ -333,7 +335,7 @@ router.get('/:assetId/file', async (req, res) => {
 router.get('/:assetId/thumbnail', async (req, res) => {
   try {
     const db = getDb()
-    const [rows] = await db.execute(`SELECT thumbnail_path FROM assets WHERE id = ?`, [req.params.assetId])
+    const [rows] = await db.execute(`SELECT thumbnail_path FROM assets WHERE id = ? AND user_id = ?`, [req.params.assetId, req.user.id])
     if (rows.length === 0 || !rows[0].thumbnail_path) {
       return res.status(404).json({ error: 'Thumbnail aset tidak ditemukan' })
     }
@@ -355,7 +357,7 @@ router.get('/:assetId/pages/:pageIndex', async (req, res) => {
     }
 
     const db = getDb()
-    const [rows] = await db.execute(`SELECT extracted_pages_json FROM assets WHERE id = ?`, [req.params.assetId])
+    const [rows] = await db.execute(`SELECT extracted_pages_json FROM assets WHERE id = ? AND user_id = ?`, [req.params.assetId, req.user.id])
     if (rows.length === 0) {
       return res.status(404).json({ error: 'Aset tidak ditemukan' })
     }
@@ -379,7 +381,7 @@ router.get('/:assetId/pages/:pageIndex', async (req, res) => {
 router.delete('/:assetId', async (req, res) => {
   try {
     const db = getDb()
-    const [rows] = await db.execute(`SELECT * FROM assets WHERE id = ?`, [req.params.assetId])
+    const [rows] = await db.execute(`SELECT * FROM assets WHERE id = ? AND user_id = ?`, [req.params.assetId, req.user.id])
     if (rows.length === 0) {
       return res.status(404).json({ error: 'Aset tidak ditemukan' })
     }

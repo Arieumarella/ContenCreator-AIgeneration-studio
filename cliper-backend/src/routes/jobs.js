@@ -7,6 +7,16 @@ import { getDb } from '../db/index.js'
 const router = Router()
 const __dirname = dirname(fileURLToPath(import.meta.url))
 
+router.param('jobId', async (req, res, next, jobId) => {
+  try {
+    const [rows] = await getDb().execute(`SELECT id FROM jobs WHERE id = ? AND user_id = ?`, [jobId, req.user.id])
+    if (rows.length === 0) return res.status(404).json({ error: 'Job tidak ditemukan' })
+    next()
+  } catch (err) {
+    res.status(500).json({ error: 'Gagal memeriksa job: ' + err.message })
+  }
+})
+
 const STEP_ORDER = ['pending', 'downloading', 'extracting', 'transcribing', 'analyzing', 'generating_script', 'draft_storyboard', 'generating_images', 'rendering', 'complete']
 
 router.get('/', async (req, res) => {
@@ -19,10 +29,11 @@ router.get('/', async (req, res) => {
              b.name AS brand_name, b.brand_type, j.created_at
       FROM jobs j
       LEFT JOIN brands b ON b.id = j.brand_id
+      WHERE j.user_id = ?
     `
-    const params = []
+    const params = [req.user.id]
     if (brandId && brandId !== 'all') {
-      sql += ` WHERE j.brand_id = ?`
+      sql += ` AND j.brand_id = ?`
       params.push(brandId)
     }
     sql += ` ORDER BY j.created_at DESC`

@@ -2,7 +2,11 @@ import 'dotenv/config'
 import express from 'express'
 import cors from 'cors'
 import { execSync } from 'child_process'
+import { existsSync } from 'fs'
+import { join, dirname, resolve } from 'path'
+import { fileURLToPath } from 'url'
 import { initDb } from './db/index.js'
+import { authenticate } from './middleware/requireAuth.js'
 import { startCleanupJob } from './services/cleanup.js'
 import { startPublishScheduler } from './services/scheduler.js'
 import { seedSystemStyles } from './services/style_seeder.js'
@@ -20,7 +24,10 @@ import postsRouter from './routes/posts.js'
 import assetsRouter from './routes/assets.js'
 import schedulesRouter from './routes/schedules.js'
 import voicesRouter from './routes/voices.js'
+import sessionRouter from './routes/session.js'
+import usersRouter from './routes/users.js'
 
+const __dirname = dirname(fileURLToPath(import.meta.url))
 const PORT = parseInt(process.env.PORT) || 3001
 
 function checkDependency(name, cmd) {
@@ -53,9 +60,38 @@ async function main() {
 
   const app = express()
 
-  app.use(cors())
-  app.use(express.json())
+  if (process.env.TRUST_PROXY === 'true') app.set('trust proxy', 1)
 
+  if (process.env.CORS_ORIGIN) {
+    app.use(cors({ origin: process.env.CORS_ORIGIN.split(',').map((s) => s.trim()), credentials: true }))
+  }
+
+  app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN')
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin')
+    next()
+  })
+  app.use(express.json({ limit: '20mb' }))
+
+  // Attach session user to every API request, then gate everything except the public routes.
+  app.use('/api', authenticate)
+  app.use('/api', (req, res, next) => {
+    if (req.method === 'GET' && req.path === '/health') return res.json({ ok: true })
+    const publicRoutes = new Set([
+      'POST /session/login',
+      'POST /session/setup',
+      'GET /session/bootstrap',
+      'GET /auth/google/callback',
+      'GET /auth/tiktok/callback',
+    ])
+    if (publicRoutes.has(`${req.method} ${req.path}`)) return next()
+    if (!req.user) return res.status(401).json({ error: 'Silakan login terlebih dahulu' })
+    next()
+  })
+
+  app.use('/api/session', sessionRouter)
+  app.use('/api/users', usersRouter)
   app.use('/api/cookies', cookiesRouter)
   app.use('/api/test-key', testKeyRouter)
   app.use('/api/process', processRouter)
@@ -70,6 +106,16 @@ async function main() {
   app.use('/api/assets', assetsRouter)
   app.use('/api/schedules', schedulesRouter)
   app.use('/api/voices', voicesRouter)
+
+  // Serve the built frontend (same origin as API) when available.
+  const distDir = resolve(__dirname, '..', '..', 'cliper-frontend', 'dist')
+  if (existsSync(distDir)) {
+    app.use(express.static(distDir, { index: false }))
+    app.use((req, res, next) => {
+      if (req.method !== 'GET' || req.path.startsWith('/api')) return next()
+      res.sendFile(join(distDir, 'index.html'))
+    })
+  }
 
   app.use((err, _req, res, _next) => {
     console.error('[Error]', err)

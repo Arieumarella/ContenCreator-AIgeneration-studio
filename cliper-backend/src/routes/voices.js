@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from 'fs'
 import { join, resolve } from 'path'
 import { getDb } from '../db/index.js'
 import { uploadVoiceSample, VOICE_SAMPLES_DIR } from '../middleware/upload.js'
+import { findOwnedBrand, findOwnedBrandAccount } from '../services/access.js'
 import {
   VOICE_GUIDE_SCRIPTS,
   autoTranscribeVoiceSample,
@@ -21,6 +22,16 @@ const router = Router()
 
 const VALID_GENDERS = ['male', 'female', 'neutral']
 const VALID_PROVIDERS = ['fal', 'fish_audio', 'elevenlabs', 'custom_voice']
+
+router.param('voiceId', async (req, res, next, voiceId) => {
+  try {
+    const [rows] = await getDb().execute(`SELECT id FROM voice_profiles WHERE id = ? AND user_id = ?`, [voiceId, req.user.id])
+    if (rows.length === 0) return res.status(404).json({ error: 'Profil suara tidak ditemukan' })
+    next()
+  } catch (err) {
+    res.status(500).json({ error: 'Gagal memeriksa profil suara: ' + err.message })
+  }
+})
 
 function parseJsonSafe(val, fallback) {
   if (val === null || val === undefined || val === '') return fallback
@@ -63,7 +74,7 @@ function formatVoiceProfile(row) {
   }
 }
 
-async function fetchJoinedVoiceProfile(voiceId) {
+async function fetchJoinedVoiceProfile(voiceId, userId) {
   const db = getDb()
   const [rows] = await db.execute(
     `SELECT vp.*,
@@ -74,16 +85,16 @@ async function fetchJoinedVoiceProfile(voiceId) {
      FROM voice_profiles vp
      LEFT JOIN brands b ON b.id = vp.brand_id
      LEFT JOIN brand_accounts ba ON ba.id = vp.brand_account_id
-     WHERE vp.id = ?`,
-    [voiceId]
+     WHERE vp.id = ? AND vp.user_id = ?`,
+    [voiceId, userId]
   )
   return rows[0] || null
 }
 
-async function clearCompetingDefaults({ brandId = null, brandAccountId = null, excludeId = null }) {
+async function clearCompetingDefaults({ brandId = null, brandAccountId = null, excludeId = null, userId }) {
   const db = getDb()
-  let sql = `UPDATE voice_profiles SET is_default = 0 WHERE `
-  const params = []
+  let sql = `UPDATE voice_profiles SET is_default = 0 WHERE user_id = ? AND `
+  const params = [userId]
   if (brandAccountId) {
     sql += `brand_account_id = ?`
     params.push(brandAccountId)
@@ -122,9 +133,9 @@ router.get('/guide-script', (_req, res) => {
   res.json({ scripts: VOICE_GUIDE_SCRIPTS })
 })
 
-router.get('/providers', async (_req, res) => {
+router.get('/providers', async (req, res) => {
   try {
-    const providers = await getVoiceProvidersWithStatus()
+    const providers = await getVoiceProvidersWithStatus(req.user.id)
     res.json({ providers })
   } catch (err) {
     res.status(500).json({ error: 'Gagal memuat konfigurasi provider suara: ' + err.message })
@@ -137,7 +148,7 @@ router.put('/providers/:provider', async (req, res) => {
     if (!findVoiceProviderMeta(provider)) {
       return res.status(404).json({ error: `Provider suara "${provider}" tidak ditemukan` })
     }
-    const saved = await saveVoiceProviderConfig(provider, req.body || {})
+    const saved = await saveVoiceProviderConfig(provider, req.body || {}, req.user.id)
     res.json({ success: true, provider: saved })
   } catch (err) {
     res.status(500).json({ error: 'Gagal menyimpan konfigurasi provider suara: ' + err.message })
@@ -150,7 +161,7 @@ router.delete('/providers/:provider/key', async (req, res) => {
     if (!findVoiceProviderMeta(provider)) {
       return res.status(404).json({ error: `Provider suara "${provider}" tidak ditemukan` })
     }
-    const cleared = await clearVoiceProviderKey(provider)
+    const cleared = await clearVoiceProviderKey(provider, req.user.id)
     res.json({ success: true, provider: cleared })
   } catch (err) {
     res.status(500).json({ error: 'Gagal menghapus API Key provider suara: ' + err.message })
@@ -163,7 +174,7 @@ router.post('/providers/:provider/test', async (req, res) => {
     if (!findVoiceProviderMeta(provider)) {
       return res.status(404).json({ valid: false, message: `Provider suara "${provider}" tidak ditemukan` })
     }
-    const result = await testVoiceProvider(provider, req.body || {})
+    const result = await testVoiceProvider(provider, req.body || {}, req.user.id)
     res.json(result)
   } catch (err) {
     res.status(500).json({ valid: false, message: err.message })
@@ -178,8 +189,8 @@ router.get('/', async (req, res) => {
   try {
     const db = getDb()
     const { brandId, brandAccountId, includeGlobal } = req.query
-    const conditions = []
-    const params = []
+    const conditions = ['vp.user_id = ?']
+    const params = [req.user.id]
 
     if (brandAccountId) {
       if (includeGlobal === 'true') {
@@ -256,6 +267,15 @@ router.post('/', maybeUploadVoiceSample, async (req, res) => {
     const autoTranscribe = req.body.autoTranscribe !== 'false' && req.body.autoTranscribe !== false
     const settings = parseJsonSafe(req.body.settings, { speed: 1.0 })
 
+    if (brandId && !(await findOwnedBrand(req.user.id, brandId))) {
+      cleanupVoiceSampleFile(rawUploadPath)
+      return res.status(404).json({ error: 'Workspace / Brand tidak ditemukan' })
+    }
+    if (brandAccountId && !(await findOwnedBrandAccount(req.user.id, brandAccountId))) {
+      cleanupVoiceSampleFile(rawUploadPath)
+      return res.status(404).json({ error: 'Akun brand tidak ditemukan' })
+    }
+
     masteredPath = join(VOICE_SAMPLES_DIR, `voice-${voiceId}.wav`)
     const { durationSec } = await masterVoiceSample(rawUploadPath, masteredPath)
     cleanupVoiceSampleFile(rawUploadPath)
@@ -270,16 +290,17 @@ router.post('/', maybeUploadVoiceSample, async (req, res) => {
 
     const db = getDb()
     if (isDefault) {
-      await clearCompetingDefaults({ brandId, brandAccountId })
+      await clearCompetingDefaults({ brandId, brandAccountId, userId: req.user.id })
     }
 
     await db.execute(
       `INSERT INTO voice_profiles
-        (id, brand_id, brand_account_id, name, description, gender, language, provider, model_id,
+        (id, user_id, brand_id, brand_account_id, name, description, gender, language, provider, model_id,
          cleaned_sample_path, sample_duration_sec, reference_text, settings_json, is_default, consent_confirmed)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
       [
         voiceId,
+        req.user.id,
         brandId,
         brandAccountId,
         name.slice(0, 120),

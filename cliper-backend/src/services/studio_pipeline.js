@@ -152,7 +152,7 @@ export async function updateStudioJobStatus(jobId, status, errorMsg = null) {
 /**
  * Load multiple asset rows by ID, preserving input order.
  */
-export async function loadAssetsByIds(assetIds = []) {
+export async function loadAssetsByIds(assetIds = [], userId = null) {
   const cleanIds = Array.from(
     new Set((Array.isArray(assetIds) ? assetIds : []).map((id) => String(id || '').trim()).filter(Boolean))
   )
@@ -163,8 +163,8 @@ export async function loadAssetsByIds(assetIds = []) {
     `SELECT a.*, b.name AS brand_name
      FROM assets a
      LEFT JOIN brands b ON b.id = a.brand_id
-     WHERE a.id IN (${placeholders})`,
-    cleanIds
+     WHERE a.id IN (${placeholders})${userId ? ' AND a.user_id = ?' : ''}`,
+    userId ? [...cleanIds, userId] : cleanIds
   )
   const byId = new Map(rows.map((r) => [r.id, r]))
   return cleanIds.map((id) => byId.get(id)).filter(Boolean)
@@ -265,7 +265,7 @@ export async function loadStudioContext(jobId) {
 
   const attachedIds = parseJsonSafe(job.attached_asset_ids_json, [])
   const sceneAssetIds = sceneRows.map((s) => s.workspace_asset_id).filter(Boolean)
-  const allAssets = await loadAssetsByIds([...(Array.isArray(attachedIds) ? attachedIds : []), ...sceneAssetIds])
+  const allAssets = await loadAssetsByIds([...(Array.isArray(attachedIds) ? attachedIds : []), ...sceneAssetIds], job.user_id)
   const sceneAssetsMap = new Map(allAssets.map((a) => [a.id, a]))
   const attachedAssets = (Array.isArray(attachedIds) ? attachedIds : [])
     .map((id) => sceneAssetsMap.get(id))
@@ -930,14 +930,14 @@ function getRequiredThirdPartyProviders(job, scenes) {
 
 export async function validateStudioEngineConfigs(job, scenes) {
   if (job.tts_engine === 'voice_clone') {
-    const vCheck = await validateVoiceProfileReady(job.voice_profile_id)
+    const vCheck = await validateVoiceProfileReady(job.voice_profile_id, job.user_id)
     if (!vCheck.ok) {
       throw new Error(vCheck.error)
     }
   }
   const providers = getRequiredThirdPartyProviders(job, scenes)
   for (const provider of providers) {
-    const cfg = await getDecryptedEngineConfig(provider)
+    const cfg = await getDecryptedEngineConfig(provider, job.user_id)
     if (!cfg || (cfg.meta.requiresApiKey && !cfg.apiKey)) {
       throw new Error(
         `API Key untuk engine "${cfg?.meta?.name || provider}" belum dikonfigurasi. Silakan isi di menu Style & AI Video -> Integrasi Mesin AI Video.`
@@ -1014,7 +1014,7 @@ export async function executeStudioRender(jobId, keys = {}, copywriting = {}, de
     // =====================================================
     if (job.render_mode === 'turnkey_full_video' && job.engine_provider && job.engine_provider !== 'local_ffmpeg') {
       const adapter = getEngineAdapter(job.engine_provider)
-      const cfg = await getDecryptedEngineConfig(job.engine_provider)
+      const cfg = await getDecryptedEngineConfig(job.engine_provider, job.user_id)
       if (!adapter || typeof adapter.generateFullVideo !== 'function') {
         throw new Error(`Engine "${job.engine_provider}" tidak mendukung mode turnkey_full_video`)
       }
@@ -1118,7 +1118,7 @@ export async function executeStudioRender(jobId, keys = {}, copywriting = {}, de
 
       if (!mediaPath && isThirdPartyClip) {
         const adapter = getEngineAdapter(sceneProvider)
-        const cfg = await getDecryptedEngineConfig(sceneProvider)
+        const cfg = await getDecryptedEngineConfig(sceneProvider, job.user_id)
         if (!adapter || typeof adapter.generateClip !== 'function') {
           throw new Error(`Adapter video klip "${sceneProvider}" tidak tersedia`)
         }

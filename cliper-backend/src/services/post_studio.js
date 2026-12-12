@@ -608,7 +608,7 @@ export async function renderContentPost(postId, keys = {}) {
 
   const attachedIds = parseJsonSafe(post.attached_asset_ids_json, [])
   const slideWsIds = slides.map((s) => s.workspaceAssetId).filter(Boolean)
-  const loadedAssets = await loadAssetsByIds([...(Array.isArray(attachedIds) ? attachedIds : []), ...slideWsIds])
+  const loadedAssets = await loadAssetsByIds([...(Array.isArray(attachedIds) ? attachedIds : []), ...slideWsIds], post.user_id)
   const assetMap = new Map(loadedAssets.map((a) => [a.id, a]))
 
   await db.execute(`UPDATE content_posts SET status = 'rendering', error_message = NULL WHERE id = ?`, [postId])

@@ -1,14 +1,16 @@
 import { Router } from 'express'
-import { writeFileSync, existsSync, readFileSync } from 'fs'
-import { COOKIES_PATH } from '../services/youtube.js'
+import { writeFileSync, existsSync, readFileSync, mkdirSync } from 'fs'
+import { dirname } from 'path'
+import { cookiesPath } from '../services/youtube.js'
 
 const router = Router()
 
-router.get('/', (_req, res) => {
-  if (!existsSync(COOKIES_PATH)) {
+router.get('/', (req, res) => {
+  const path = cookiesPath(req.user.id)
+  if (!existsSync(path)) {
     return res.json({ exists: false })
   }
-  const size = readFileSync(COOKIES_PATH).length
+  const size = readFileSync(path).length
   res.json({ exists: true, size })
 })
 
@@ -19,8 +21,10 @@ router.post('/', async (req, res, next) => {
       return res.status(400).json({ error: 'Konten cookies tidak boleh kosong' })
     }
 
-    writeFileSync(COOKIES_PATH, content.trim(), 'utf-8')
-    console.log('[Cookies] Disimpan', COOKIES_PATH)
+    const path = cookiesPath(req.user.id)
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, content.trim(), 'utf-8')
+    console.log('[Cookies] Disimpan', path)
 
     res.json({ success: true, message: 'cookies.txt berhasil disimpan' })
   } catch (err) {

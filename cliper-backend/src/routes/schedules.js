@@ -30,6 +30,16 @@ const router = Router()
 const VALID_CHANNELS = ['direct_api', 'meta_api', 'aggregator', 'webhook', 'assisted_pack']
 const VALID_STATUSES = ['scheduled', 'processing', 'published', 'assisted_ready', 'failed', 'cancelled']
 
+router.param('scheduleId', async (req, res, next, scheduleId) => {
+  try {
+    const [rows] = await getDb().execute(`SELECT id FROM publish_schedules WHERE id = ? AND user_id = ?`, [scheduleId, req.user.id])
+    if (rows.length === 0) return res.status(404).json({ error: 'Jadwal tidak ditemukan' })
+    next()
+  } catch (err) {
+    res.status(500).json({ error: 'Gagal memeriksa jadwal: ' + err.message })
+  }
+})
+
 function parseJsonSafe(val, fallback) {
   if (val === null || val === undefined || val === '') return fallback
   if (typeof val === 'object') return val
@@ -73,7 +83,7 @@ function formatScheduleRow(row) {
   }
 }
 
-async function fetchJoinedSchedule(scheduleId) {
+async function fetchJoinedSchedule(scheduleId, userId) {
   const db = getDb()
   const [rows] = await db.execute(
     `SELECT s.*,
@@ -87,13 +97,13 @@ async function fetchJoinedSchedule(scheduleId) {
      LEFT JOIN brand_accounts ba ON ba.id = s.brand_account_id
      LEFT JOIN clips c ON c.id = s.clip_id
      LEFT JOIN content_posts cp ON cp.id = s.post_id
-     WHERE s.id = ?`,
-    [scheduleId]
+     WHERE s.id = ? AND s.user_id = ?`,
+    [scheduleId, userId]
   )
   return rows[0] || null
 }
 
-async function resolveContentContext({ brandId, contentType, clipId, postId, productLink }) {
+async function resolveContentContext({ brandId, contentType, clipId, postId, productLink, userId }) {
   const db = getDb()
   let resolvedBrandId = brandId || null
   let brand = null
@@ -106,8 +116,8 @@ async function resolveContentContext({ brandId, contentType, clipId, postId, pro
   if (contentType === 'clip' && clipId) {
     const [cRows] = await db.execute(
       `SELECT c.*, j.brand_id, j.product_id, j.studio_title
-       FROM clips c JOIN jobs j ON c.job_id = j.id WHERE c.id = ?`,
-      [clipId]
+       FROM clips c JOIN jobs j ON c.job_id = j.id WHERE c.id = ? AND j.user_id = ?`,
+      [clipId, userId]
     )
     if (cRows.length === 0) throw new Error('Klip tidak ditemukan')
     const clip = cRows[0]
@@ -118,13 +128,16 @@ async function resolveContentContext({ brandId, contentType, clipId, postId, pro
     ctaText = clip.cta_text || ''
 
     if (!resolvedProductLink && clip.product_id) {
-      const [pRows] = await db.execute(`SELECT affiliate_url, product_url FROM brand_products WHERE id = ?`, [clip.product_id])
+      const [pRows] = await db.execute(
+        `SELECT p.affiliate_url, p.product_url FROM brand_products p JOIN brands b ON b.id = p.brand_id WHERE p.id = ? AND b.user_id = ?`,
+        [clip.product_id, userId]
+      )
       if (pRows.length > 0) {
         resolvedProductLink = pRows[0].affiliate_url || pRows[0].product_url || ''
       }
     }
   } else if (contentType === 'post' && postId) {
-    const [pRows] = await db.execute(`SELECT * FROM content_posts WHERE id = ?`, [postId])
+    const [pRows] = await db.execute(`SELECT * FROM content_posts WHERE id = ? AND user_id = ?`, [postId, userId])
     if (pRows.length === 0) throw new Error('Post/Carousel tidak ditemukan')
     const post = pRows[0]
     if (!resolvedBrandId) resolvedBrandId = post.brand_id || null
@@ -134,7 +147,10 @@ async function resolveContentContext({ brandId, contentType, clipId, postId, pro
     baseDescription = captions.youtube_linkedin || baseCaption
 
     if (!resolvedProductLink && post.product_id) {
-      const [prodRows] = await db.execute(`SELECT affiliate_url, product_url FROM brand_products WHERE id = ?`, [post.product_id])
+      const [prodRows] = await db.execute(
+        `SELECT p.affiliate_url, p.product_url FROM brand_products p JOIN brands b ON b.id = p.brand_id WHERE p.id = ? AND b.user_id = ?`,
+        [post.product_id, userId]
+      )
       if (prodRows.length > 0) {
         resolvedProductLink = prodRows[0].affiliate_url || prodRows[0].product_url || ''
       }
@@ -142,7 +158,7 @@ async function resolveContentContext({ brandId, contentType, clipId, postId, pro
   }
 
   if (resolvedBrandId) {
-    const [bRows] = await db.execute(`SELECT * FROM brands WHERE id = ?`, [resolvedBrandId])
+    const [bRows] = await db.execute(`SELECT * FROM brands WHERE id = ? AND user_id = ?`, [resolvedBrandId, userId])
     if (bRows.length > 0) brand = bRows[0]
   }
 
@@ -161,9 +177,9 @@ async function resolveContentContext({ brandId, contentType, clipId, postId, pro
 // OMNICHANNEL PUBLISHER INTEGRATIONS (STATIC ROUTES FIRST)
 // ============================================================
 
-router.get('/integrations', async (_req, res) => {
+router.get('/integrations', async (req, res) => {
   try {
-    const integrations = await getPublisherIntegrationsWithStatus()
+    const integrations = await getPublisherIntegrationsWithStatus(req.user.id)
     res.json({ integrations })
   } catch (err) {
     res.status(500).json({ error: 'Gagal memuat konfigurasi kanal publish: ' + err.message })
@@ -176,7 +192,7 @@ router.put('/integrations/:provider', async (req, res) => {
     if (!findIntegrationMeta(provider)) {
       return res.status(404).json({ error: `Kanal publisher "${provider}" tidak ditemukan` })
     }
-    const integration = await savePublisherIntegration(provider, req.body || {})
+    const integration = await savePublisherIntegration(provider, req.body || {}, req.user.id)
     res.json({ success: true, integration })
   } catch (err) {
     res.status(500).json({ error: 'Gagal menyimpan konfigurasi kanal: ' + err.message })
@@ -189,7 +205,7 @@ router.delete('/integrations/:provider/key', async (req, res) => {
     if (!findIntegrationMeta(provider)) {
       return res.status(404).json({ error: `Kanal publisher "${provider}" tidak ditemukan` })
     }
-    const integration = await clearPublisherIntegrationKey(provider)
+    const integration = await clearPublisherIntegrationKey(provider, req.user.id)
     res.json({ success: true, integration })
   } catch (err) {
     res.status(500).json({ error: 'Gagal menghapus kredensial kanal: ' + err.message })
@@ -202,7 +218,7 @@ router.post('/integrations/:provider/test', async (req, res) => {
     if (!findIntegrationMeta(provider)) {
       return res.status(404).json({ valid: false, message: `Kanal "${provider}" tidak ditemukan` })
     }
-    const result = await testPublisherIntegration(provider, req.body || {})
+    const result = await testPublisherIntegration(provider, req.body || {}, req.user.id)
     res.json(result)
   } catch (err) {
     res.status(500).json({ valid: false, message: err.message })
@@ -233,12 +249,15 @@ router.post('/preview-campaign', async (req, res) => {
 
     const db = getDb()
     const deepseekKey = req.headers['x-deepseek-api-key'] || ''
-    const ctx = await resolveContentContext({ brandId, contentType, clipId, postId, productLink })
+    const ctx = await resolveContentContext({ brandId, contentType, clipId, postId, productLink, userId: req.user.id })
 
     let accounts = []
     if (Array.isArray(accountIds) && accountIds.length > 0) {
       const ph = accountIds.map(() => '?').join(',')
-      const [rows] = await db.execute(`SELECT * FROM brand_accounts WHERE id IN (${ph})`, accountIds)
+      const [rows] = await db.execute(
+        `SELECT ba.* FROM brand_accounts ba JOIN brands b ON b.id = ba.brand_id WHERE ba.id IN (${ph}) AND b.user_id = ?`,
+        [...accountIds, req.user.id]
+      )
       const byId = new Map(rows.map((r) => [r.id, r]))
       accounts = accountIds.map((id) => byId.get(id)).filter(Boolean)
     } else if (ctx.brandId) {
@@ -271,7 +290,7 @@ router.post('/preview-campaign', async (req, res) => {
       jitterMinutes: useJitter ? 15 : 0,
     })
 
-    const integrationsMap = await getAllDecryptedIntegrationsMap()
+    const integrationsMap = await getAllDecryptedIntegrationsMap(req.user.id)
 
     const items = accounts.map((acc, idx) => {
       const varItem = variations[idx]
@@ -317,8 +336,8 @@ router.get('/', async (req, res) => {
       LEFT JOIN clips c ON c.id = s.clip_id
       LEFT JOIN content_posts cp ON cp.id = s.post_id
     `
-    const conditions = []
-    const params = []
+    const conditions = ['s.user_id = ?']
+    const params = [req.user.id]
 
     if (brandId && brandId !== 'all') {
       conditions.push(`s.brand_id = ?`)
@@ -382,7 +401,7 @@ router.post('/campaign', async (req, res) => {
     }
 
     const db = getDb()
-    const ctx = await resolveContentContext({ brandId, contentType: safeContentType, clipId, postId, productLink })
+    const ctx = await resolveContentContext({ brandId, contentType: safeContentType, clipId, postId, productLink, userId: req.user.id })
     let itemsToCreate = Array.isArray(rawItems) ? rawItems : []
 
     if (itemsToCreate.length === 0) {
@@ -390,7 +409,10 @@ router.post('/campaign', async (req, res) => {
         return res.status(400).json({ error: 'Minimal 1 akun target atau item jadwal wajib dipilih' })
       }
       const ph = accountIds.map(() => '?').join(',')
-      const [accounts] = await db.execute(`SELECT * FROM brand_accounts WHERE id IN (${ph})`, accountIds)
+      const [accounts] = await db.execute(
+        `SELECT ba.* FROM brand_accounts ba JOIN brands b ON b.id = ba.brand_id WHERE ba.id IN (${ph}) AND b.user_id = ?`,
+        [...accountIds, req.user.id]
+      )
       if (accounts.length === 0) {
         return res.status(400).json({ error: 'Akun target tidak ditemukan' })
       }
@@ -411,7 +433,7 @@ router.post('/campaign', async (req, res) => {
         staggerMinutes: Number(staggerMinutes) || 0,
         jitterMinutes: useJitter ? 15 : 0,
       })
-      const integrationsMap = await getAllDecryptedIntegrationsMap()
+      const integrationsMap = await getAllDecryptedIntegrationsMap(req.user.id)
 
       itemsToCreate = accounts.map((acc, idx) => ({
         brandId: acc.brand_id || ctx.brandId,
@@ -436,11 +458,12 @@ router.post('/campaign', async (req, res) => {
 
       await db.execute(
         `INSERT INTO publish_schedules
-          (id, brand_id, content_type, clip_id, post_id, brand_account_id, platform, publisher_channel,
+          (id, user_id, brand_id, content_type, clip_id, post_id, brand_account_id, platform, publisher_channel,
            title, caption, product_link, privacy_status, use_hash_variation, scheduled_at, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'scheduled')`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'scheduled')`,
         [
           id,
+          req.user.id,
           item.brandId || ctx.brandId || null,
           safeContentType,
           safeContentType === 'clip' ? Number(clipId) : null,
@@ -461,7 +484,7 @@ router.post('/campaign', async (req, res) => {
 
     const schedules = []
     for (const id of createdIds) {
-      const row = await fetchJoinedSchedule(id)
+      const row = await fetchJoinedSchedule(id, req.user.id)
       if (row) schedules.push(formatScheduleRow(row))
     }
 
@@ -505,7 +528,7 @@ router.get('/:scheduleId/assisted-pack', async (req, res) => {
       account = aRows[0] || null
     }
 
-    const pubHost = await getDecryptedIntegration('public_host')
+    const pubHost = await getDecryptedIntegration('public_host', req.user.id)
     const pack = buildAssistedPack({
       schedule,
       clip,
@@ -569,7 +592,7 @@ router.put('/:scheduleId', async (req, res) => {
       [nextTitle, nextCaption, nextLink, nextChannel, nextHashVar, nextScheduledAt, nextStatus, scheduleId]
     )
 
-    const updated = await fetchJoinedSchedule(scheduleId)
+    const updated = await fetchJoinedSchedule(scheduleId, req.user.id)
     res.json({ schedule: formatScheduleRow(updated) })
   } catch (err) {
     res.status(500).json({ error: 'Gagal memperbarui jadwal: ' + err.message })
@@ -579,7 +602,7 @@ router.put('/:scheduleId', async (req, res) => {
 router.post('/:scheduleId/run-now', async (req, res) => {
   try {
     const outcome = await runScheduleNow(req.params.scheduleId)
-    const row = await fetchJoinedSchedule(req.params.scheduleId)
+    const row = await fetchJoinedSchedule(req.params.scheduleId, req.user.id)
     const schedule = row ? formatScheduleRow(row) : null
 
     if (!outcome.ok) {
@@ -600,7 +623,7 @@ router.post('/:scheduleId/send-telegram', async (req, res) => {
     }
     const schedule = rows[0]
 
-    const tgConfig = await getDecryptedIntegration('telegram')
+    const tgConfig = await getDecryptedIntegration('telegram', req.user.id)
     const botToken = tgConfig?.apiKey
     const chatId = (req.body?.chatId || tgConfig?.extraConfig?.chatId || '').trim()
     if (!botToken || !chatId) {
@@ -641,7 +664,7 @@ router.post('/:scheduleId/send-telegram', async (req, res) => {
       account = aRows[0] || null
     }
 
-    const pubHost = await getDecryptedIntegration('public_host')
+    const pubHost = await getDecryptedIntegration('public_host', req.user.id)
     const pack = buildAssistedPack({
       schedule,
       clip,

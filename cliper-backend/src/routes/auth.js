@@ -1,30 +1,48 @@
 import { Router } from 'express'
 import axios from 'axios'
 import { v4 as uuidv4 } from 'uuid'
+import { createHmac, timingSafeEqual } from 'crypto'
 import { getDb } from '../db/index.js'
 import { encrypt } from '../services/encryption.js'
+import { requireAdmin } from '../middleware/requireAuth.js'
 
 const router = Router()
 
+const STATE_SECRET = process.env.SESSION_SECRET || process.env.ENCRYPTION_KEY || 'cliper-oauth-state-dev-secret'
+
+function stateSignature(payloadB64) {
+  return createHmac('sha256', STATE_SECRET).update(payloadB64).digest('base64url')
+}
+
 function encodeOAuthState(payload) {
-  return Buffer.from(JSON.stringify(payload), 'utf-8').toString('base64url')
+  const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf-8').toString('base64url')
+  return `${payloadB64}.${stateSignature(payloadB64)}`
 }
 
 function decodeOAuthState(stateStr) {
-  if (!stateStr) return { session: 'default', brandId: null, accountId: null, accountName: null, accountHandle: null }
+  const fallback = { session: 'default', userId: null, brandId: null, accountId: null, accountName: null, accountHandle: null, valid: false }
+  if (!stateStr || typeof stateStr !== 'string') return fallback
+  const [payloadB64, sig] = stateStr.split('.')
+  if (!payloadB64 || !sig) return fallback
+  const expected = stateSignature(payloadB64)
+  const a = Buffer.from(sig)
+  const b = Buffer.from(expected)
+  if (a.length !== b.length || !timingSafeEqual(a, b)) return fallback
   try {
-    const parsed = JSON.parse(Buffer.from(stateStr, 'base64url').toString('utf-8'))
-    if (parsed && typeof parsed === 'object') {
-      return {
-        session: parsed.session || 'default',
-        brandId: parsed.brandId || null,
-        accountId: parsed.accountId || null,
-        accountName: parsed.accountName || null,
-        accountHandle: parsed.accountHandle || null,
-      }
+    const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf-8'))
+    if (!parsed || typeof parsed !== 'object') return fallback
+    return {
+      session: parsed.session || 'default',
+      userId: parsed.userId || null,
+      brandId: parsed.brandId || null,
+      accountId: parsed.accountId || null,
+      accountName: parsed.accountName || null,
+      accountHandle: parsed.accountHandle || null,
+      valid: true,
     }
-  } catch {}
-  return { session: stateStr, brandId: null, accountId: null, accountName: null, accountHandle: null }
+  } catch {
+    return fallback
+  }
 }
 
 function frontendCallbackUrl(params) {
@@ -84,9 +102,9 @@ async function getTikTokCreds() {
   return null
 }
 
-async function upsertBrandOAuthAccount({ brandId, accountId, platform, accountName, accountHandle, accessToken, refreshToken, expiresIn }) {
+async function upsertBrandOAuthAccount({ userId, brandId, accountId, platform, accountName, accountHandle, accessToken, refreshToken, expiresIn }) {
   const db = getDb()
-  const [brandRows] = await db.execute(`SELECT id FROM brands WHERE id = ?`, [brandId])
+  const [brandRows] = await db.execute(`SELECT id FROM brands WHERE id = ? AND user_id = ?`, [brandId, userId])
   if (brandRows.length === 0) return null
 
   const encRefresh = encrypt(refreshToken)
@@ -142,7 +160,7 @@ router.get('/credentials-status', async (_req, res) => {
   }
 })
 
-router.post('/credentials', async (req, res) => {
+router.post('/credentials', requireAdmin, async (req, res) => {
   try {
     const { platform, clientId, clientSecret } = req.body
     if (!platform || !clientId || !clientSecret) {
@@ -181,6 +199,7 @@ router.get('/google', async (req, res) => {
 
   const state = encodeOAuthState({
     session: req.query.session || 'default',
+    userId: req.user.id,
     brandId: req.query.brandId || null,
     accountId: req.query.accountId || null,
     accountName: req.query.accountName || null,
@@ -206,6 +225,9 @@ router.get('/google/callback', async (req, res) => {
   try {
     const { code, state } = req.query
     const decoded = decodeOAuthState(state)
+    if (!decoded.valid || !decoded.userId) {
+      return res.redirect(frontendCallbackUrl({ platform: 'google', success: 'false', error: 'State OAuth tidak valid atau kedaluwarsa' }))
+    }
     if (!code) {
       return res.redirect(frontendCallbackUrl({ platform: 'google', success: 'false', error: 'Kode otorisasi tidak ditemukan', brandId: decoded.brandId || '' }))
     }
@@ -239,12 +261,13 @@ router.get('/google/callback', async (req, res) => {
       `INSERT INTO user_tokens (user_session_id, google_refresh_token)
        VALUES (?, ?)
        ON DUPLICATE KEY UPDATE google_refresh_token = VALUES(google_refresh_token), updated_at = NOW()`,
-      [decoded.session, encrypted]
+      [decoded.userId, encrypted]
     )
 
     // Multi-account brand storage
     if (decoded.brandId) {
       await upsertBrandOAuthAccount({
+        userId: decoded.userId,
         brandId: decoded.brandId,
         accountId: decoded.accountId,
         platform: 'youtube',
@@ -278,6 +301,7 @@ router.get('/tiktok', async (req, res) => {
 
   const state = encodeOAuthState({
     session: req.query.session || 'default',
+    userId: req.user.id,
     brandId: req.query.brandId || null,
     accountId: req.query.accountId || null,
     accountName: req.query.accountName || null,
@@ -301,6 +325,9 @@ router.get('/tiktok/callback', async (req, res) => {
   try {
     const { code, state } = req.query
     const decoded = decodeOAuthState(state)
+    if (!decoded.valid || !decoded.userId) {
+      return res.redirect(frontendCallbackUrl({ platform: 'tiktok', success: 'false', error: 'State OAuth tidak valid atau kedaluwarsa' }))
+    }
     if (!code) {
       return res.redirect(frontendCallbackUrl({ platform: 'tiktok', success: 'false', error: 'Kode otorisasi tidak ditemukan', brandId: decoded.brandId || '' }))
     }
@@ -342,12 +369,13 @@ router.get('/tiktok/callback', async (req, res) => {
       `INSERT INTO user_tokens (user_session_id, tiktok_refresh_token)
        VALUES (?, ?)
        ON DUPLICATE KEY UPDATE tiktok_refresh_token = VALUES(tiktok_refresh_token), updated_at = NOW()`,
-      [decoded.session, encrypted]
+      [decoded.userId, encrypted]
     )
 
     // Multi-account brand storage
     if (decoded.brandId) {
       await upsertBrandOAuthAccount({
+        userId: decoded.userId,
         brandId: decoded.brandId,
         accountId: decoded.accountId,
         platform: 'tiktok',
@@ -372,7 +400,6 @@ router.get('/tiktok/callback', async (req, res) => {
 
 router.get('/status', async (req, res) => {
   try {
-    const userSessionId = req.query.session || 'default'
     const brandId = req.query.brandId || null
     const db = getDb()
 
@@ -380,18 +407,19 @@ router.get('/status', async (req, res) => {
       `SELECT google_refresh_token IS NOT NULL as google_linked,
               tiktok_refresh_token IS NOT NULL as tiktok_linked
        FROM user_tokens WHERE user_session_id = ?`,
-      [userSessionId]
+      [req.user.id]
     )
 
     let accountRows = []
     if (brandId) {
       const [rows] = await db.execute(
-        `SELECT id, brand_id, platform, account_name, account_handle, account_type, status,
-                (encrypted_refresh_token IS NOT NULL) AS has_token, created_at
-         FROM brand_accounts
-         WHERE brand_id = ? AND status = 'connected'
-         ORDER BY created_at DESC`,
-        [brandId]
+        `SELECT ba.id, ba.brand_id, ba.platform, ba.account_name, ba.account_handle, ba.account_type, ba.status,
+                (ba.encrypted_refresh_token IS NOT NULL) AS has_token, ba.created_at
+         FROM brand_accounts ba
+         JOIN brands b ON b.id = ba.brand_id
+         WHERE ba.brand_id = ? AND b.user_id = ? AND ba.status = 'connected'
+         ORDER BY ba.created_at DESC`,
+        [brandId, req.user.id]
       )
       accountRows = rows
     } else {
@@ -401,8 +429,9 @@ router.get('/status', async (req, res) => {
                 (ba.encrypted_refresh_token IS NOT NULL) AS has_token, ba.created_at
          FROM brand_accounts ba
          JOIN brands b ON b.id = ba.brand_id
-         WHERE ba.status = 'connected'
-         ORDER BY ba.created_at DESC`
+         WHERE b.user_id = ? AND ba.status = 'connected'
+         ORDER BY ba.created_at DESC`,
+        [req.user.id]
       )
       accountRows = rows
     }

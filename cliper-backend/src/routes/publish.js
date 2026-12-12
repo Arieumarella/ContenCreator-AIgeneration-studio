@@ -16,8 +16,8 @@ router.post('/share', async (req, res) => {
 
     const db = getDb()
     const [clipRows] = await db.execute(
-      `SELECT c.*, j.type as job_type FROM clips c JOIN jobs j ON c.job_id = j.id WHERE c.id = ?`,
-      [clipId]
+      `SELECT c.*, j.type as job_type FROM clips c JOIN jobs j ON c.job_id = j.id WHERE c.id = ? AND j.user_id = ?`,
+      [clipId, req.user.id]
     )
 
     if (clipRows.length === 0) {
@@ -25,6 +25,16 @@ router.post('/share', async (req, res) => {
     }
 
     const clip = clipRows[0]
+
+    if (brandAccountId) {
+      const [accRows] = await db.execute(
+        `SELECT ba.id FROM brand_accounts ba JOIN brands b ON b.id = ba.brand_id WHERE ba.id = ? AND b.user_id = ?`,
+        [brandAccountId, req.user.id]
+      )
+      if (accRows.length === 0) {
+        return res.status(404).json({ error: 'Akun brand tidak ditemukan' })
+      }
+    }
 
     if (!clip.video_path) {
       return res.status(400).json({ error: 'File video klip belum tersedia' })
@@ -92,9 +102,17 @@ router.post('/share', async (req, res) => {
 })
 
 // Progress upload realtime
-router.get('/progress/:clipId', (req, res) => {
-  const { clipId } = req.params
-  res.json(getUploadProgress(parseInt(clipId)))
+router.get('/progress/:clipId', async (req, res) => {
+  try {
+    const [rows] = await getDb().execute(
+      `SELECT c.id FROM clips c JOIN jobs j ON c.job_id = j.id WHERE c.id = ? AND j.user_id = ?`,
+      [parseInt(req.params.clipId), req.user.id]
+    )
+    if (rows.length === 0) return res.status(404).json({ error: 'Klip tidak ditemukan' })
+    res.json(getUploadProgress(parseInt(req.params.clipId)))
+  } catch (err) {
+    res.status(500).json({ error: err.message })
+  }
 })
 
 // Riwayat semua upload
@@ -111,9 +129,9 @@ router.get('/history', async (req, res) => {
         j.id as job_id, j.type as job_type, j.status as job_status
       FROM clips c
       JOIN jobs j ON c.job_id = j.id
-      WHERE c.youtube_upload_status != 'idle' OR c.tiktok_upload_status != 'idle'
+      WHERE (c.youtube_upload_status != 'idle' OR c.tiktok_upload_status != 'idle') AND j.user_id = ?
       ORDER BY c.created_at DESC
-    `)
+    `, [req.user.id])
 
     const history = rows.map((row) => ({
       id: row.id,
@@ -149,10 +167,10 @@ router.get('/status/:clipId', async (req, res) => {
     const { clipId } = req.params
     const db = getDb()
     const [rows] = await db.execute(
-      `SELECT youtube_upload_status, tiktok_upload_status,
-              youtube_video_id_callback, tiktok_video_id_callback
-       FROM clips WHERE id = ?`,
-      [clipId]
+      `SELECT c.youtube_upload_status, c.tiktok_upload_status,
+              c.youtube_video_id_callback, c.tiktok_video_id_callback
+       FROM clips c JOIN jobs j ON c.job_id = j.id WHERE c.id = ? AND j.user_id = ?`,
+      [clipId, req.user.id]
     )
 
     if (rows.length === 0) {
