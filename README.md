@@ -2,6 +2,8 @@
 
 Platform produksi konten video, carousel, dan publikasi omnichannel dengan autentikasi multi-user dan isolasi data per pengguna.
 
+**Creator:** Arie Umarella
+
 ## Fitur Utama
 
 - **Video Clipper**: Potong video YouTube atau file MP4 menjadi klip pendek vertikal/horizontal lengkap dengan subtitle otomatis (Whisper / Groq), AI scene detection, reframe wajah, dan cover intro TTS.

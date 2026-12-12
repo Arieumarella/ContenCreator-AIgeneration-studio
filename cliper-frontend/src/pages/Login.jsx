@@ -156,6 +156,9 @@ export default function Login() {
         <p className="text-[10px] text-center text-slate-500 leading-relaxed">
           Tidak ada pendaftaran publik. Akun tambahan dibuat oleh admin dari menu Pengaturan.
         </p>
+        <p className="text-[10px] text-center text-slate-600 uppercase tracking-wider">
+          Created by Arie Umarella
+        </p>
       </div>
     </div>
   )

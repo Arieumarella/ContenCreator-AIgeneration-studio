@@ -80,7 +80,7 @@ export default function Layout({ children }) {
         </main>
 
         <footer className="border-t border-slate-800/70 py-4 px-6 text-center text-[10px] uppercase tracking-wider text-slate-500">
-          &copy; {new Date().getFullYear()} Cliper Studio &middot; DeepSeek, FFmpeg, Multi-Engine AI Video &amp; Omnichannel Scheduler
+          &copy; {new Date().getFullYear()} Cliper Studio &middot; Created by Arie Umarella
         </footer>
       </div>
     </div>
